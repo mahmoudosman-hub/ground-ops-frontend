@@ -335,8 +335,8 @@ const AR = {
   'Location was not sent — try again': 'مبعتش الموقع — حاول تاني',
   'No internet — open the app again when the network is back': 'مفيش إنترنت — افتح التطبيق تاني لما الشبكة ترجع',
 
-  // بريك الصلاة (pray26.js)
-  'Prayer break': 'بريك الصلاة',
+  // صلاة الجمعة (pray26.js)
+  'Friday prayer': 'صلاة الجمعة',
   'Stop 🤲 {t}': 'إيقاف 🤲 {t}',
   'Done ✅': 'تم ✅',
   'Sure? Tap again': 'متأكد؟ دوس تاني',

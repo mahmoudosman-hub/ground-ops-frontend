@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d102 — precache unified-d102: تغيير الفرع/الشيفت أثناء الشيفت حتى بعد الحضور GAS v141+S39 — رسالة نقل الحضور والتتبع + d101 عداد البريك الحي في المراقبة المباشرة + d100 تنظيف جوجل ماب + d99 بوابة Traccar + d97 ريبورتات مجمّعة) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d103 — precache unified-d103: بريك الصلاة بقى «صلاة الجمعة» (Friday prayer) + المدة من 15 لـ60 دقيقة من السيرفر S40 + d102 تغيير الفرع/الشيفت أثناء الشيفت GAS v141+S39 + d101 عداد البريك الحي + d100 تنظيف جوجل ماب + d99 بوابة Traccar) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;
