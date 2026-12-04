@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d104 — precache unified-d104: S46 الأدمن بيعمل أي طلب لأي كابتن ويعتمده فوراً GAS v153 + ترجمات أنواع الطلبات + S45 الكاجوال قبل بداية الشيفت GAS v152 + d103 صلاة الجمعة + d102 تغيير الفرع/الشيفت أثناء الشيفت) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d105 — precache unified-d105: بوابة البروفايلات للـ owner (صفحة البروفايلات + دخول البروفايل عبر اعتراض profile_id + شريط داخل بروفايل + ربط أدمن ببروفايل) + سيرفر S48 تصليح عزل البروفايلات GAS v157: fail-closed للحسابات غير المربوطة + PROFILE_REQUIRED + bindAdminProfile) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;
