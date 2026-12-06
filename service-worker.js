@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d105 — precache unified-d105: بوابة البروفايلات للـ owner (صفحة البروفايلات + دخول البروفايل عبر اعتراض profile_id + شريط داخل بروفايل + ربط أدمن ببروفايل) + سيرفر S48 تصليح عزل البروفايلات GAS v157: fail-closed للحسابات غير المربوطة + PROFILE_REQUIRED + bindAdminProfile) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d106 — precache unified-d106: صفحة طلبات الأدمن الفلتر الافتراضي «الكل» بدل PENDING_ADMIN عشان طلبات السواب المستنية الكابتن التاني تبان فورًا + ترجمات الحالات + سيرفر S50 GAS v163: sendAdminNotification رجعت لأدمن البروفايلات) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;

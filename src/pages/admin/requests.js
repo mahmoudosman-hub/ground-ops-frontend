@@ -7,6 +7,7 @@ import { errorMessage } from '../../core/errors.js';
 import { clean } from './lookups.js';
 import { requestTypeLabel } from '../employee/requests.js';
 
+// d106: افتراضي الفلتر بقى '' (الكل) بدل PENDING_ADMIN — طلبات PENDING_PARTNER (مستنية الكابتن التاني يوافق) كانت بتتخافى عن الأدمن مع الفلتر الافتراضي القديم
 const STATUS = [['', 'All'], ['PENDING_ADMIN', 'Waiting for the admin'], ['PENDING_PARTNER', 'Waiting for the other captain'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected'], ['REJECTED_BY_PARTNER', 'Declined by the other captain'], ['CANCELLED', 'Cancelled'], ['EXPIRED', 'Expired'], ['DRAFT', 'Draft']];
 const TYPES = [['', 'All types'], ['SHIFT_SWAP', 'Shift swap'], ['OFF_SWAP', 'Days-off swap'], ['LEAVE', 'Leave'], ['EARLY_LEAVE', 'Early leave'], ['LATE_PERMISSION', 'Late permission']]; // d95: LATE_PERMISSION كان ناقص من الفلتر (النوع جه مع ميزة إذن التأخير S25/delivery18 والسيرفر بيقبله أصلاً في getRequests)
 
@@ -141,7 +142,7 @@ export async function requestsPage(ctx) {
 
   const lp = listPage({
     filters: [
-      { name: 'status', label: 'Status', type: 'select', options: STATUS.map((s) => opt(s[0], t(s[1]))), value: 'PENDING_ADMIN' },
+      { name: 'status', label: 'Status', type: 'select', options: STATUS.map((s) => opt(s[0], t(s[1]))), value: '' }, // d106: الافتراضي بقى «الكل» — طلب السواب لسه PENDING_PARTNER (مستني الكابتن التاني يوافق) كان مبيظهرش للأدمن خالص والفلتر القديم كان بيخفيه فاعتقدوا إن الطلب ضاع — دلوقتي أحدث طلب يظهر فوق على طول بأي حالة
       { name: 'type', label: 'Type', type: 'select', options: TYPES.map((s) => opt(s[0], t(s[1]))) },
       { name: 'employee_id', label: 'Employee ID' }
     ],
