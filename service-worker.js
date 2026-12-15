@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d106 — precache unified-d106: صفحة طلبات الأدمن الفلتر الافتراضي «الكل» بدل PENDING_ADMIN عشان طلبات السواب المستنية الكابتن التاني تبان فورًا + ترجمات الحالات + سيرفر S50 GAS v163: sendAdminNotification رجعت لأدمن البروفايلات) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d107 — precache unified-d107: d107: فورم «طلب جديد لكابتن» بقى يعرض حقول النوع المختار بس — قاعدة [hidden]{display:none!important} العامة بتفضّي تأثير display:flex بتاع .field اللي كان بيلغي إخفاء الحقول (نفس العيب كان كامن في بوكس الإيباضة الطبية للكابتن)) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;
