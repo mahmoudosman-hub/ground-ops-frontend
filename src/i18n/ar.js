@@ -128,7 +128,7 @@ const AR = {
   'All': 'الكل', // d106: بقى الخيار الافتراضي لفلتر حالة الطلبات عند الأدمن
   'Waiting for the other captain': 'مستني الكابتن التاني يوافق', // d106: حالة السواب PENDING_PARTNER بقت ظاهرة افتراضيًا مع فلتر «الكل»
   'Declined by the other captain': 'الكابتن التاني رفض الطلب', // d106
-  'This page refreshes automatically every 30 seconds.': 'الصفحة دي بتتحدث تلقائي كل 30 ثانية.',
+  'This page refreshes automatically every 120 seconds.': 'الصفحة دي بتتحدث تلقائي كل 120 ثانية.', // d108: كان 30 ثانية
   'Settings': 'الإعدادات', 'Save settings': 'حفظ الإعدادات', 'No changes': 'مفيش تغييرات', 'Settings saved': 'الإعدادات اتحفظت ✅',
   'Location log archive': 'أرشيف سجل المواقع', 'Archive now': 'أرشفة دلوقتي',
   'Archive status unavailable.': 'حالة الأرشيف مش متاحة.',

@@ -134,8 +134,8 @@ export function openNewRequestModal(ctx, onDone) {
 
 export async function requestsPage(ctx) {
   // ── d70: auto-refresh ذكي ─────────────────────────────────────────
-  // لو فيه requests pending → refresh كل 30 ثانية
-  // لو مفيش → refresh كل 5 دقائق (توفير في الـ quota)
+  // d108: التردد الفعلي بقى 120 ثانية بدل 30 (توفير في الـ quota) — pendingCount
+  // لسه بيتحدث مع كل reload عشان البادج البرتقالي وعدّاد «مستني قرارك»
   let pendingCount = 0;
   let autoMs = 300000; // 5 دقائق افتراضي
   // ─────────────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ export async function requestsPage(ctx) {
       { key: 'actions', label: 'Actions', render: (r) => button(t('Review'), { small: true, class: 'review', on: { click: () => openReview(ctx, r.request_id, () => lp.reload()) } }) }
     ],
     empty: t('No requests match.'),
-    auto: 30000, // ← 30 ثانية دايماً عشان الريكويستات تظهر فوراً
+    auto: 120000, // ← d108: 120 ثانية بدل 30 — الريكويست الجديد بيبان خلال دقيقتين وأي فلتر/Refresh بيجيب الأحدث فورًا
 
     async load(f, page) {
       const res = await ctx.api.call('getRequests', { ...clean(f), page, page_size: 50 });
@@ -185,7 +185,7 @@ export async function requestsPage(ctx) {
       h('h1', {}, t('Requests')),
       h('p', { class: 'hint' }, t('Swaps, leave, sick leave (with proof files) and early leave asked for by captains. Your approval is what changes the schedule; it overrides the Google roster for those days.')),
       canCreate ? h('div', { style: 'margin:10px 0' }, button(t('New request for a captain'), { kind: 'primary', id: 'btn-new-req', on: { click: () => openNewRequestModal(ctx, () => lp.reload()) } })) : null,
-      h('p', { class: 'hint', style: 'color:var(--ok)' }, '🔄 ' + t('This page refreshes automatically every 30 seconds.')),
+      h('p', { class: 'hint', style: 'color:var(--ok)' }, '🔄 ' + t('This page refreshes automatically every 120 seconds.')),
       lp.el
     ),
     destroy: lp.stop

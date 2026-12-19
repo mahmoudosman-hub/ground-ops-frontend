@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d107 — precache unified-d107: d107: فورم «طلب جديد لكابتن» بقى يعرض حقول النوع المختار بس — قاعدة [hidden]{display:none!important} العامة بتفضّي تأثير display:flex بتاع .field اللي كان بيلغي إخفاء الحقول (نفس العيب كان كامن في بوكس الإيباضة الطبية للكابتن)) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d108 — precache unified-d108: d108: صفحة الطلبات بتتحدث تلقائي كل 120 ثانية بدل 30 (توفير في الـ quota + النص الظاهر اتحدّث عربي وإنجليزي)) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;
