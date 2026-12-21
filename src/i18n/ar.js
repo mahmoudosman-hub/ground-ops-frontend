@@ -251,6 +251,8 @@ const AR = {
   'Location tracking is paused. {r} min left.': 'التتبع واقف مؤقتًا — باقي {r} دقيقة.',
   'Location tracking resumes. {r} min of break left.': 'التتبع هيرجع يشتغل — باقي {r} دقيقة بريك.',
   'Not done': 'مش معمول', 'Start break': 'ابدأ البريك', 'Starting break...': 'بنبدأ البريك...',
+  'Are you sure you want to start your break now? Tracking pauses and {r} min start counting from your confirmation.': 'هل أنت متأكد إنك عايز تبدأ بريك دلوقتي؟ التتبع هيتوقف مؤقتًا و{r} دقيقة هتبدأ تعد من لحظة تأكيدك.', // d109: تأكيد قبل تسجيل البريك (دوسات بالغلط)
+  'Yes, start my break': 'أيوه، ابدأ البريك', // d109
   'Starting or ending a break needs a connection. Nothing was changed.': 'بدء أو قفل البريك محتاج نت — مفيش حاجة اتغيرت.',
   'Used {u} of {a} min this shift. You can split the break into several parts.': 'استخدمت {u} من {a} دقيقة في الشيفت ده — تقدر تقسم البريك على كذا مرة.',
   'You have used all your break time for this shift.': 'خلّصت وقت البريك بتاع الشيفت ده.',

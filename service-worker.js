@@ -1,4 +1,4 @@
-/* Ground OPS Tracker service worker - FAST LOAD (build d108 — precache unified-d108: d108: صفحة الطلبات بتتحدث تلقائي كل 120 ثانية بدل 30 (توفير في الـ quota + النص الظاهر اتحدّث عربي وإنجليزي)) */
+/* Ground OPS Tracker service worker - FAST LOAD (build d109 — precache unified-d109: d109: زرار «ابدأ البريك» بقى يطلب تأكيد قبل ما يسجل — نافذة تأكيد عربي/إنجليزي بتعرض الدقايق المتبقية، «أيوه» بس هيبدأ مسار البريك (GPS ثم startBreak) و«إلغاء» تقفل من غير أي تأثير (شكاوى دوسات بالغلط على الموبايل تسجل بريك غصب عن الكابتن)) */
 importScripts('./precache-manifest.js');
 const CACHE = `gops-${self.GOPS_PRECACHE.version}`;
 const SHELL = self.GOPS_PRECACHE.files;
