@@ -102,7 +102,7 @@ export function openNewRequestModal(ctx, onDone) {
     const noteIn = h('textarea', { id: 'newreq-note', rows: 2, maxlength: 300, placeholder: t('Note (optional)') });
 
     /* ── حالة التبديل + جلب الجداول (بكاش — النتيجة الناجحة بس هي اللي تتكش) ── */
-    const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false };
+    const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false, pair2: false, hold: {} }; // d111: pair2 = الزوج التاني مفتوح؟ hold = مفاتيح اتلغت يدويًا فالاقتراح التلقائي مايرجعهاش
     const schedCache = new Map();
     const loadSched = async (id) => {
       if (!id) return null;
@@ -123,23 +123,26 @@ export function openNewRequestModal(ctx, onDone) {
     const elBox = h('div', { id: 'newreq-elcheck', hidden: true });
     const lvHint = h('small', { id: 'newreq-lvhint', hidden: true });
     const nameSpanA = h('span', {}, '-');
-    const mkPairSel = (id, key) => h('select', { id, 'data-pair': key, on: { change: (e) => { sw[key] = e.target.value; renderSwap(); } } });
-    const selY1 = mkPairSel('newreq-y1', 'y1'), selX1 = mkPairSel('newreq-x1', 'x1');
-    const selY2 = mkPairSel('newreq-y2', 'y2'), selX2 = mkPairSel('newreq-x2', 'x2');
-    const pairRow = (title, selY, selX) => h('div', { class: 'field' }, h('label', {}, title),
-      h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, selY, h('span', { class: 'hint' }, t('with')), selX));
+    // d111: مافيش قوائم منسدلة — أيام الأواف نفسها أزرار بتتداس (كارت لكل كابتن بلون مختلف)،
+    // والدوسة على اليوم المختار بتلغيه. الزوج التاني مستخبي ورا زر «إضافة تبديلة تانية».
+    const pair2Box = h('div', { id: 'newreq-pair2' });
     const pairRows = h('div', { id: 'newreq-pairrows' },
-      pairRow(t('Pair 1 (required)'), selY1, selX1),
-      pairRow(t('Pair 2 (optional - leave empty)'), selY2, selX2),
+      h('p', { class: 'hint' }, t('Tap a day off from each captain - the swap is built for you below.')),
+      pair2Box,
       h('small', { class: 'hint' }, t('Each pair swaps two days off: the day off of captain 1 goes to captain 2 and the day off of captain 2 goes to captain 1.')));
     const manualBox = h('div', { id: 'newreq-manual', hidden: true },
       h('p', { class: 'alert alert-warn' }, t('Could not load the schedule - fill the swap dates manually.')),
       h('div', { class: 'field', id: 'wrap-newreq-mfrom' }, h('label', { for: 'newreq-mfrom' }, t('A day captain 1 works now (he will be off - captain 2 covers it)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mFromIn),
       h('div', { class: 'field', id: 'wrap-newreq-mdateb' }, h('label', { for: 'newreq-mdateb' }, t('A day captain 1 is off now (he will work it - captain 2 will be off)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mDateBIn));
     const swapPanel = h('div', { id: 'newreq-swap', hidden: true },
-      h('h3', { style: 'margin:14px 0 6px' }, t('1. Current days off'), ' — ', nameSpanA), chipsA,
-      h('h3', { style: 'margin:14px 0 6px' }, t('2. Swap with captain 2')),
-      h('div', { class: 'field' }, h('label', { for: 'newreq-partner2' }, t('The other captain'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), partner2In), chipsB,
+      h('div', { class: 'swap-cards' },
+        h('div', { class: 'swap-card swap-card-a' },
+          h('h3', { style: 'margin:0 0 6px' }, t('1. Current days off'), ' — ', nameSpanA),
+          h('small', { class: 'hint' }, t('Pick the day he gives up')), chipsA),
+        h('div', { class: 'swap-card swap-card-b' },
+          h('h3', { style: 'margin:0 0 6px' }, t('2. Swap with captain 2')),
+          h('div', { class: 'field' }, h('label', { for: 'newreq-partner2' }, t('The other captain'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), partner2In),
+          h('small', { class: 'hint' }, t('Pick the day he gives up')), chipsB)),
       h('h3', { style: 'margin:14px 0 6px' }, t('3. Days to swap')), pairRows,
       h('h3', { style: 'margin:14px 0 6px' }, t('4. New days off (the schedule will be updated accordingly)')), previewBox,
       manualBox);
@@ -148,36 +151,58 @@ export function openNewRequestModal(ctx, onDone) {
     const fromLabel = h('label', { for: 'newreq-from' });
     const fromFld = h('div', { class: 'field', id: 'wrap-newreq-from' }, fromLabel, fromIn);
 
-    function chipsOf(sch, id) {
+    // d111: دوسة على يوم أوف: لو مختار يتلغي، لو الزوج الأول فاضي يملاه، لو الزوج التاني مفتوح وفاضي يملاه، غير كده يستبدل الزوج الأول
+    function pickChip(side, d) {
+      const k1 = side === 'y' ? 'y1' : 'x1', k2 = side === 'y' ? 'y2' : 'x2';
+      if (sw[k1] === d) { sw[k1] = ''; sw.hold[k1] = true; }
+      else if (sw[k2] === d) { sw[k2] = ''; sw.hold[k2] = true; }
+      else if (!sw[k1]) { sw[k1] = d; sw.hold = {}; }
+      else if (sw.pair2 && !sw[k2]) { sw[k2] = d; sw.hold = {}; }
+      else { sw[k1] = d; sw.hold = {}; }
+      renderSwap();
+    }
+
+    function chipsOf(sch, id, side) {
       if (!id) return h('p', { class: 'hint' }, t('Pick a captain first - his days off appear here automatically.'));
       if (id && (id === sw.ea ? sw.loadingA : sw.loadingB)) return h('div', { class: 'hint' }, spinner(t('Loading schedule...')));
       if (sch === null) return h('p', { class: 'hint' }, t('Could not load the schedule - the swap dates can be filled manually below.'));
       const offs = offsOf(sch), lvs = schedDays(sch).filter((d) => d.leave).map((d) => d.date);
+      const k1 = side === 'y' ? 'y1' : 'x1', k2 = side === 'y' ? 'y2' : 'x2';
+      const other = side === 'y' ? sw.sb : sw.sa, otherName = nameOf(side === 'y' ? sw.eb : sw.ea);
       return h('div', { class: 'chips' },
-        offs.map((d) => h('span', { class: 'chip', dataset: { date: d } }, dayLbl(d), pendOf(sch, d) ? h('small', { style: 'opacity:.75' }, ' · ' + t('open request')) : null)),
-        lvs.map((d) => h('span', { class: 'chip', style: 'opacity:.6', dataset: { date: d } }, dayLbl(d), ' · ', t('On leave'))),
+        offs.map((d) => {
+          const pairNo = sw[k1] === d ? 1 : sw[k2] === d ? 2 : 0;
+          // اليوم ماينفعش لو الكابتن التاني راحة فيه برضه (نفس فحص القوائم القديم)
+          const bad = !pairNo && other && !workOf(other, d);
+          return h('button', { type: 'button', class: 'chip chip-btn' + (pairNo ? ' chip-sel-' + (side === 'y' ? 'a' : 'b') : '') + (bad ? ' chip-dim' : ''),
+            dataset: { date: d, side }, disabled: !!bad, 'aria-pressed': pairNo ? 'true' : 'false',
+            title: bad ? otherName + ' ' + t('is off that day too') + ' ✗' : '',
+            on: { click: () => pickChip(side, d) } },
+            pairNo ? h('span', { class: 'chip-badge' }, String(pairNo)) : null,
+            dayLbl(d), pendOf(sch, d) ? h('small', { style: 'opacity:.75' }, ' · ' + t('open request')) : null,
+            bad ? h('small', { style: 'opacity:.75' }, ' ✗') : null);
+        }),
+        lvs.map((d) => h('span', { class: 'chip chip-dim', dataset: { date: d } }, dayLbl(d), ' · ', t('On leave'))),
         (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off in the next two weeks')) : null);
     }
 
-    function fillPair(sel, key, side) {
-      const aOk = sw.ea && sw.sa, bOk = sw.eb && sw.sb;
-      const src = side === 'y' ? (aOk ? offsOf(sw.sa) : []) : (bOk ? offsOf(sw.sb) : []);
-      const otherKey = key === 'y1' ? 'y2' : key === 'y2' ? 'y1' : key === 'x1' ? 'x2' : 'x1';
-      const otherName = nameOf(side === 'y' ? sw.eb : sw.ea);
-      clear(sel);
-      sel.appendChild(h('option', { value: '' }, side === 'y' ? t('a day off of {a}', { a: nameOf(sw.ea) }) : t('with a day off of {b}', { b: nameOf(sw.eb) })));
-      src.forEach((d) => {
-        let mark = '', dis = sw[otherKey] === d;
-        const checker = side === 'y' ? (bOk ? sw.sb : null) : (aOk ? sw.sa : null);
-        if (checker) {
-          if (workOf(checker, d)) mark = ' — ' + otherName + ' ' + t('works that day') + ' ✓';
-          else { dis = true; mark = ' — ' + otherName + ' ' + t('is off that day too') + ' ✗'; }
-        }
-        sel.appendChild(h('option', { value: d, disabled: dis }, dayLbl(d) + mark));
-      });
-      const v = sw[key], optEl = v ? sel.querySelector('option[value="' + v + '"]') : null;
-      sel.value = optEl && !optEl.disabled ? v : '';
-      if (sel.value !== v) sw[key] = '';
+    // d111: أي اختيار بقى غير صالح (الكابتن اتغير/اليوم مش أوف/التاني راحة فيه/مكرر) يتلغي — نفس دور fillPair القديم
+    function sanitizeSwap() {
+      const check = (key, sch, other) => {
+        const d = sw[key];
+        if (d && sch && other && (!offOf(sch, d) || !workOf(other, d) || lvOn(sch, d) || lvOn(other, d))) sw[key] = '';
+      };
+      if (sw.sa && sw.sb) { check('y1', sw.sa, sw.sb); check('y2', sw.sa, sw.sb); check('x1', sw.sb, sw.sa); check('x2', sw.sb, sw.sa); }
+      if (sw.y2 && sw.y2 === sw.y1) sw.y2 = '';
+      if (sw.x2 && sw.x2 === sw.x1) sw.x2 = '';
+      if (sw.y2 || sw.x2) sw.pair2 = true;
+    }
+
+    function renderPair2() {
+      mount(pair2Box, [sw.pair2
+        ? h('div', { class: 'btn-row' }, h('span', { class: 'hint' }, t('Second swap: tap one more day from each captain (badge 2).')),
+            button(t('Remove second swap'), { small: true, id: 'btn-pair2-off', on: { click: () => { sw.pair2 = false; sw.y2 = ''; sw.x2 = ''; renderSwap(); } } }))
+        : button(t('Add a second swap (optional)'), { small: true, id: 'btn-pair2-on', on: { click: () => { sw.pair2 = true; renderSwap(); } } })]);
     }
 
     function pairStatus(x, y) {
@@ -194,19 +219,22 @@ export function openNewRequestModal(ctx, onDone) {
 
     function renderSwap() {
       nameSpanA.textContent = nameOf(sw.ea);
-      mount(chipsA, [chipsOf(sw.sa, sw.ea)]);
-      mount(chipsB, [chipsOf(sw.sb, sw.eb)]);
+      sanitizeSwap();
+      renderPair2();
+      mount(chipsA, [chipsOf(sw.sa, sw.ea, 'y')]);
+      mount(chipsB, [chipsOf(sw.sb, sw.eb, 'x')]);
       // الاقتراح التلقائي: أول يوم صالح (الأقرب) للطرف الفاضي في كل زوج
       if (sw.ea && sw.eb && sw.sa && sw.sb) {
         const validX = (excl) => offsOf(sw.sb).find((d) => workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
         const validY = (excl) => offsOf(sw.sa).find((d) => workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
-        if (sw.y1 && !sw.x1) { const c = validX([sw.y1, sw.y2, sw.x1, sw.x2]); if (c) sw.x1 = c; }
-        if (sw.x1 && !sw.y1) { const c = validY([sw.x1, sw.x2, sw.y1, sw.y2]); if (c) sw.y1 = c; }
-        if (sw.y2 && !sw.x2) { const c = validX([sw.y2, sw.y1, sw.x1, sw.x2]); if (c) sw.x2 = c; }
-        if (sw.x2 && !sw.y2) { const c = validY([sw.x2, sw.x1, sw.y1, sw.y2]); if (c) sw.y2 = c; }
+        if (sw.y1 && !sw.x1 && !sw.hold.x1) { const c = validX([sw.y1, sw.y2, sw.x1, sw.x2]); if (c) sw.x1 = c; }
+        if (sw.x1 && !sw.y1 && !sw.hold.y1) { const c = validY([sw.x1, sw.x2, sw.y1, sw.y2]); if (c) sw.y1 = c; }
+        if (sw.y2 && !sw.x2 && !sw.hold.x2) { const c = validX([sw.y2, sw.y1, sw.x1, sw.x2]); if (c) sw.x2 = c; }
+        if (sw.x2 && !sw.y2 && !sw.hold.y2) { const c = validY([sw.x2, sw.x1, sw.y1, sw.y2]); if (c) sw.y2 = c; }
       }
-      fillPair(selY1, 'y1', 'y'); fillPair(selX1, 'x1', 'x');
-      fillPair(selY2, 'y2', 'y'); fillPair(selX2, 'x2', 'x');
+      // d111: بعد الاقتراح التلقائي نعيد رسم الـchips عشان الاختيار المقترح يبان ملوّن
+      mount(chipsA, [chipsOf(sw.sa, sw.ea, 'y')]);
+      mount(chipsB, [chipsOf(sw.sb, sw.eb, 'x')]);
       const nodes = [];
       if (needManual()) {
         nodes.push(h('p', { class: 'hint' }, t('The schedule is not loaded - the server will check the dates when creating.')));
@@ -217,19 +245,25 @@ export function openNewRequestModal(ctx, onDone) {
           const st2 = pairs[1] ? pairStatus(pairs[1][0], pairs[1][1]) : null;
           const allOk = st1.ok && (!st2 || st2.ok);
           nodes.push(h('div', { class: `alert ${allOk ? 'alert-ok' : 'alert-warn'}`, id: 'newreq-swap-check' }, allOk ? st1.msg : (st1.ok ? st2.msg : st1.msg)));
+          pairs.forEach((p, i) => {
+            if (!pairStatus(p[0], p[1]).ok) return;
+            // d114: الشيفتات بتتبدل مع أيام الأواف — كل يوم ومين هيغطي شيفت مين، بشكل ما يتفوتش
+            const ax = workOf(sw.sa, p[0]), by = workOf(sw.sb, p[1]);
+            nodes.push(h('div', { class: 'swap-summary', id: 'newreq-summary-' + i },
+              h('p', { style: 'margin:0 0 6px' },
+                t('{a} will be off {x} instead of {y}', { a: nameOf(sw.ea), x: dayLbl(p[0]), y: dayLbl(p[1]) }) + ' ⇄ ' +
+                t('{a} will be off {x} instead of {y}', { a: nameOf(sw.eb), x: dayLbl(p[1]), y: dayLbl(p[0]) })),
+              h('p', { class: 'swap-shift-line', id: 'newreq-shiftline-a' + i, style: 'margin:0 0 4px' },
+                '🔁 ' + t('{d}: {b} covers {a}\'s shift {s} · {a} off', { d: dayLbl(p[0]), a: nameOf(sw.ea), b: nameOf(sw.eb), s: shiftTxt(ax) })),
+              h('p', { class: 'swap-shift-line', id: 'newreq-shiftline-b' + i, style: 'margin:0' },
+                '🔁 ' + t('{d}: {b} covers {a}\'s shift {s} · {a} off', { d: dayLbl(p[1]), a: nameOf(sw.eb), b: nameOf(sw.ea), s: shiftTxt(by) }))));
+          });
           const offA = offsOf(sw.sa), offB = offsOf(sw.sb);
           const given = pairs.map((p) => p[1]), taken = pairs.map((p) => p[0]);
           const newA = offA.filter((d) => given.indexOf(d) < 0).concat(taken).sort();
           const newB = offB.filter((d) => taken.indexOf(d) < 0).concat(given).sort();
           nodes.push(h('p', { id: 'newreq-prev-a' }, h('strong', {}, nameOf(sw.ea) + ': '), t('was') + ' [' + offA.map(dayLbl).join(' · ') + '] ' + t('becomes') + ' [' + newA.map(dayLbl).join(' · ') + ']'));
           nodes.push(h('p', { id: 'newreq-prev-b' }, h('strong', {}, nameOf(sw.eb) + ': '), t('was') + ' [' + offB.map(dayLbl).join(' · ') + '] ' + t('becomes') + ' [' + newB.map(dayLbl).join(' · ') + ']'));
-          pairs.forEach((p, i) => {
-            const st = pairStatus(p[0], p[1]);
-            if (!st.ok) return; // أسطر التفاصيل للأنجاز الصحيح بس
-            const ax = workOf(sw.sa, p[0]), by = workOf(sw.sb, p[1]);
-            nodes.push(h('p', { class: 'hint', id: 'newreq-dayline-a' + i }, dayLbl(p[0]) + ': ' + nameOf(sw.ea) + ' ' + t('was working') + ' ' + shiftTxt(ax) + ' ' + t('becomes day off') + ' · ' + nameOf(sw.eb) + ' ' + t('was off') + ' ' + t('and covers') + ' ' + shiftTxt(ax)));
-            nodes.push(h('p', { class: 'hint', id: 'newreq-dayline-b' + i }, dayLbl(p[1]) + ': ' + nameOf(sw.eb) + ' ' + t('was working') + ' ' + shiftTxt(by) + ' ' + t('becomes day off') + ' · ' + nameOf(sw.ea) + ' ' + t('was off') + ' ' + t('and covers') + ' ' + shiftTxt(by)));
-          });
           const pendDays = pairs.reduce((acc, p) => acc.concat(p), []).filter((d) => pendOf(sw.sa, d) || pendOf(sw.sb, d));
           if (pendDays.length) nodes.push(h('p', { class: 'hint' }, t('Note: an open request already touches {d}.', { d: pendDays.map(dayLbl).join(' · ') })));
         } else {
