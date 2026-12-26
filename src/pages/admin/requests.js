@@ -1,7 +1,7 @@
 /** Admin: captain requests (swaps, leave, sick leave with proof files, early leave). The admin's approval is what changes the schedule. */
 import { h, mount, clear } from '../../core/dom.js';
 import { t, getLang } from '../../core/i18n.js';
-import { fmtDateTime, todayLocal } from '../../core/time.js';
+import { fmtDateTime, todayLocal, addDays } from '../../core/time.js';
 import { badge, button, listPage, opt, openModal, spinner, toast, toastError, errorBox, emptyState } from '../../components/ui.js';
 import { errorMessage } from '../../core/errors.js';
 import { clean } from './lookups.js';
@@ -102,13 +102,23 @@ export function openNewRequestModal(ctx, onDone) {
     const noteIn = h('textarea', { id: 'newreq-note', rows: 2, maxlength: 300, placeholder: t('Note (optional)') });
 
     /* ── حالة التبديل + جلب الجداول (بكاش — النتيجة الناجحة بس هي اللي تتكش) ── */
-    const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false, pair2: false, hold: {} }; // d111: pair2 = الزوج التاني مفتوح؟ hold = مفاتيح اتلغت يدويًا فالاقتراح التلقائي مايرجعهاش
+    /* d115: اختيار الفترة فوق الكروت — الأدمن اشتكى إن الأسبوع الحالي مش باين وسط
+       أسبوعين مخلوطين. 4 فترات × 7 أيام من النهاردة، والجدول بيتحمّل مرة واحدة
+       للـ28 يوم كلهم (السيرفر بيقبل date_from/date_to لحد 62 يوم) والتنقل بين
+       الفترات عرض بس من غير طلبات جديدة. الاختيار اللي اتعمل في فترة بيفضل محفوظ
+       لو بدّلت الفترة (الملخص تحت بيوريه) بدل ما يتمسح بصمت. */
+    const today0 = todayLocal();
+    const PERIODS = [0, 1, 2, 3].map((i) => ({ from: addDays(today0, i * 7), to: addDays(today0, i * 7 + 6),
+      label: ['Current week', 'Next week', 'In 2 weeks', 'In 3 weeks'][i] }));
+    const inPeriod = (d) => d >= PERIODS[sw.period].from && d <= PERIODS[sw.period].to;
+    const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false, pair2: false, hold: {}, period: 0 }; // d111: pair2 = الزوج التاني مفتوح؟ hold = مفاتيح اتلغت يدويًا فالاقتراح التلقائي مايرجعهاش
     const schedCache = new Map();
     const loadSched = async (id) => {
       if (!id) return null;
       if (schedCache.has(id)) return schedCache.get(id);
       let r = null;
-      try { r = await ctx.api.call('getEmployeeSchedule', { employee_id: id }); } catch (e) { r = null; }
+      // d116: البداية من امبارح عشان فحص الانصراف المبكر يشوف شيفت امبارح اللي ممتد لبعد نص الليل (كروت التبديل مفلترة بالفترة فمش بيظهر فيها)
+      try { r = await ctx.api.call('getEmployeeSchedule', { employee_id: id, date_from: addDays(today0, -1), date_to: addDays(today0, 27) }); } catch (e) { r = null; }
       if (r) schedCache.set(id, r);
       return r;
     };
@@ -117,11 +127,14 @@ export function openNewRequestModal(ctx, onDone) {
     const needManual = () => sw.tried && ((!!sw.ea && sw.sa === null) || (!!sw.eb && sw.sb === null));
 
     /* ── عناصر العرض ── */
+    const periodBox = h('div', { id: 'newreq-periods' }); // d115: أزرار اختيار الأسبوع فوق الكروت
     const chipsA = h('div', { id: 'newreq-offs-a' }), chipsB = h('div', { id: 'newreq-offs-b' });
+    const swapAlertBox = h('div', { id: 'newreq-swap-alert' }); // d115: تنبيه واضح تحت الكروت لو مفيش زوج صالح/الجدول ناقص — بدل tooltip ✗ بس
     const previewBox = h('div', { id: 'newreq-preview' });
     const ssBox = h('div', { id: 'newreq-sscheck', hidden: true });
     const elBox = h('div', { id: 'newreq-elcheck', hidden: true });
     const lvHint = h('small', { id: 'newreq-lvhint', hidden: true });
+    const elHint = h('small', { class: 'hint', id: 'newreq-elhint', hidden: true }, t('For a shift that started yesterday and runs past midnight, pick yesterday.')); // d116
     const nameSpanA = h('span', {}, '-');
     // d111: مافيش قوائم منسدلة — أيام الأواف نفسها أزرار بتتداس (كارت لكل كابتن بلون مختلف)،
     // والدوسة على اليوم المختار بتلغيه. الزوج التاني مستخبي ورا زر «إضافة تبديلة تانية».
@@ -135,6 +148,7 @@ export function openNewRequestModal(ctx, onDone) {
       h('div', { class: 'field', id: 'wrap-newreq-mfrom' }, h('label', { for: 'newreq-mfrom' }, t('A day captain 1 works now (he will be off - captain 2 covers it)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mFromIn),
       h('div', { class: 'field', id: 'wrap-newreq-mdateb' }, h('label', { for: 'newreq-mdateb' }, t('A day captain 1 is off now (he will work it - captain 2 will be off)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mDateBIn));
     const swapPanel = h('div', { id: 'newreq-swap', hidden: true },
+      h('small', { class: 'hint' }, t('Which week are you editing the days off in?')), periodBox,
       h('div', { class: 'swap-cards' },
         h('div', { class: 'swap-card swap-card-a' },
           h('h3', { style: 'margin:0 0 6px' }, t('1. Current days off'), ' — ', nameSpanA),
@@ -143,13 +157,23 @@ export function openNewRequestModal(ctx, onDone) {
           h('h3', { style: 'margin:0 0 6px' }, t('2. Swap with captain 2')),
           h('div', { class: 'field' }, h('label', { for: 'newreq-partner2' }, t('The other captain'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), partner2In),
           h('small', { class: 'hint' }, t('Pick the day he gives up')), chipsB)),
+      swapAlertBox,
       h('h3', { style: 'margin:14px 0 6px' }, t('3. Days to swap')), pairRows,
       h('h3', { style: 'margin:14px 0 6px' }, t('4. New days off (the schedule will be updated accordingly)')), previewBox,
       manualBox);
 
     const fld = (id, label, input, hint, req) => h('div', { class: 'field', id: `wrap-${id}` }, h('label', { for: id }, t(label), req ? h('span', { class: 'req', 'aria-hidden': 'true' }, ' *') : null), input, hint ? h('small', {}, t(hint)) : null);
     const fromLabel = h('label', { for: 'newreq-from' });
-    const fromFld = h('div', { class: 'field', id: 'wrap-newreq-from' }, fromLabel, fromIn);
+    const fromFld = h('div', { class: 'field', id: 'wrap-newreq-from' }, fromLabel, fromIn, elHint);
+
+    // d115: أزرار الفترات — الاسم + مدى التواريخ، والفترة المختارة مميزة
+    function renderPeriods() {
+      const rng = (p) => `${p.from.slice(8)}/${p.from.slice(5, 7)} – ${p.to.slice(8)}/${p.to.slice(5, 7)}`;
+      mount(periodBox, [h('div', { class: 'tabs', role: 'tablist' }, PERIODS.map((p, i) =>
+        h('button', { type: 'button', class: 'btn btn-small' + (sw.period === i ? ' active' : ''), dataset: { period: String(i) },
+          'aria-pressed': sw.period === i ? 'true' : 'false',
+          on: { click: () => { sw.period = i; renderSwap(); } } }, t(p.label), ' · ', rng(p))))]);
+    }
 
     // d111: دوسة على يوم أوف: لو مختار يتلغي، لو الزوج الأول فاضي يملاه، لو الزوج التاني مفتوح وفاضي يملاه، غير كده يستبدل الزوج الأول
     function pickChip(side, d) {
@@ -166,7 +190,7 @@ export function openNewRequestModal(ctx, onDone) {
       if (!id) return h('p', { class: 'hint' }, t('Pick a captain first - his days off appear here automatically.'));
       if (id && (id === sw.ea ? sw.loadingA : sw.loadingB)) return h('div', { class: 'hint' }, spinner(t('Loading schedule...')));
       if (sch === null) return h('p', { class: 'hint' }, t('Could not load the schedule - the swap dates can be filled manually below.'));
-      const offs = offsOf(sch), lvs = schedDays(sch).filter((d) => d.leave).map((d) => d.date);
+      const offs = offsOf(sch).filter(inPeriod), lvs = schedDays(sch).filter((d) => d.leave && inPeriod(d.date)).map((d) => d.date); // d115: أيام الفترة المختارة بس
       const k1 = side === 'y' ? 'y1' : 'x1', k2 = side === 'y' ? 'y2' : 'x2';
       const other = side === 'y' ? sw.sb : sw.sa, otherName = nameOf(side === 'y' ? sw.eb : sw.ea);
       return h('div', { class: 'chips' },
@@ -183,7 +207,7 @@ export function openNewRequestModal(ctx, onDone) {
             bad ? h('small', { style: 'opacity:.75' }, ' ✗') : null);
         }),
         lvs.map((d) => h('span', { class: 'chip chip-dim', dataset: { date: d } }, dayLbl(d), ' · ', t('On leave'))),
-        (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off in the next two weeks')) : null);
+        (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off this week')) : null);
     }
 
     // d111: أي اختيار بقى غير صالح (الكابتن اتغير/اليوم مش أوف/التاني راحة فيه/مكرر) يتلغي — نفس دور fillPair القديم
@@ -220,13 +244,15 @@ export function openNewRequestModal(ctx, onDone) {
     function renderSwap() {
       nameSpanA.textContent = nameOf(sw.ea);
       sanitizeSwap();
+      renderPeriods();
       renderPair2();
       mount(chipsA, [chipsOf(sw.sa, sw.ea, 'y')]);
       mount(chipsB, [chipsOf(sw.sb, sw.eb, 'x')]);
       // الاقتراح التلقائي: أول يوم صالح (الأقرب) للطرف الفاضي في كل زوج
       if (sw.ea && sw.eb && sw.sa && sw.sb) {
-        const validX = (excl) => offsOf(sw.sb).find((d) => workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
-        const validY = (excl) => offsOf(sw.sa).find((d) => workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        // d115: الاقتراح التلقائي من الفترة المعروضة بس — اختيار يدوي من فترة تانية لسه ممكن بالتنقل
+        const validX = (excl) => offsOf(sw.sb).find((d) => inPeriod(d) && workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        const validY = (excl) => offsOf(sw.sa).find((d) => inPeriod(d) && workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
         if (sw.y1 && !sw.x1 && !sw.hold.x1) { const c = validX([sw.y1, sw.y2, sw.x1, sw.x2]); if (c) sw.x1 = c; }
         if (sw.x1 && !sw.y1 && !sw.hold.y1) { const c = validY([sw.x1, sw.x2, sw.y1, sw.y2]); if (c) sw.y1 = c; }
         if (sw.y2 && !sw.x2 && !sw.hold.x2) { const c = validX([sw.y2, sw.y1, sw.x1, sw.x2]); if (c) sw.x2 = c; }
@@ -235,6 +261,28 @@ export function openNewRequestModal(ctx, onDone) {
       // d111: بعد الاقتراح التلقائي نعيد رسم الـchips عشان الاختيار المقترح يبان ملوّن
       mount(chipsA, [chipsOf(sw.sa, sw.ea, 'y')]);
       mount(chipsB, [chipsOf(sw.sb, sw.eb, 'x')]);
+      /* d115: لو مفيش ولا زوج صالح في الفترة المعروضة، كل الـchips بتبقى مقفولة ✗
+         والسبب كان tooltip بس — الأدمن افتكر الفورم بايظ. السبب المعتاد: السيرفر بيعتبر
+         اليوم اللي مالوش تعيين شيفت «أواف»، فلو شيفتات الفترة لسه ما اتعينتش الكل بيبان
+         أواف كل يوم. كشف الجدول الناقص: أكتر من 3 أيام أواف (من غير إجازة) في أسبوع
+         واحد — الطبيعي يومين، فـ4+ علامة محافظة إن التعيينات ناقصة. التنبيه بيختفي
+         لو فيه زوج مختار فعلًا (ممكن يكون من فترة تانية والاختيار محفوظ). */
+      mount(swapAlertBox, []);
+      if (sw.ea && sw.eb && sw.sa && sw.sb && !sw.loadingA && !sw.loadingB && !(sw.x1 && sw.y1)) {
+        const okX = offsOf(sw.sb).filter((d) => inPeriod(d) && workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d));
+        const okY = offsOf(sw.sa).filter((d) => inPeriod(d) && workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d));
+        const pairExists = okX.some((x) => okY.some((y) => y !== x));
+        const incomplete = [offsOf(sw.sa).filter(inPeriod).length > 3 ? nameOf(sw.ea) : '', offsOf(sw.sb).filter(inPeriod).length > 3 ? nameOf(sw.eb) : ''].filter(Boolean);
+        if (!pairExists) {
+          mount(swapAlertBox, [h('div', { class: 'alert alert-warn', id: 'newreq-noswap', style: 'margin-top:10px' },
+            incomplete.length
+              ? t('No swappable days this week between {a} and {b}: both appear off on the same days, so every day above is locked. {names} has far more days off than usual this week - shifts for this week are probably not assigned yet. Try another week above, or assign the schedule first.', { a: nameOf(sw.ea), b: nameOf(sw.eb), names: incomplete.join(' + ') })
+              : t('No swappable days this week between {a} and {b}: both are off on the same days, and a swap needs each captain working on the other one\'s day off. Try another week above or another captain.', { a: nameOf(sw.ea), b: nameOf(sw.eb) }))]);
+        } else if (incomplete.length) {
+          mount(swapAlertBox, [h('div', { class: 'alert alert-warn', id: 'newreq-schedwarn', style: 'margin-top:10px' },
+            t('Note: {names} has far more days off than usual this week - shifts for part of this week may not be assigned yet. You can still swap the available days.', { names: incomplete.join(' + ') }))]);
+        }
+      }
       const nodes = [];
       if (needManual()) {
         nodes.push(h('p', { class: 'hint' }, t('The schedule is not loaded - the server will check the dates when creating.')));
@@ -258,7 +306,10 @@ export function openNewRequestModal(ctx, onDone) {
               h('p', { class: 'swap-shift-line', id: 'newreq-shiftline-b' + i, style: 'margin:0' },
                 '🔁 ' + t('{d}: {b} covers {a}\'s shift {s} · {a} off', { d: dayLbl(p[1]), a: nameOf(sw.eb), b: nameOf(sw.ea), s: shiftTxt(by) }))));
           });
-          const offA = offsOf(sw.sa), offB = offsOf(sw.sb);
+          // d115: المعاينة لأيام الأسبوع المعروض + أيام الأزواج المختارة لو من أسبوع تاني (الـ28 يوم كلهم قائمة طويلة ملخبطة)
+          const pairDays = pairs.reduce((acc, p) => acc.concat(p), []);
+          const offA = offsOf(sw.sa).filter((d) => inPeriod(d) || pairDays.indexOf(d) >= 0);
+          const offB = offsOf(sw.sb).filter((d) => inPeriod(d) || pairDays.indexOf(d) >= 0);
           const given = pairs.map((p) => p[1]), taken = pairs.map((p) => p[0]);
           const newA = offA.filter((d) => given.indexOf(d) < 0).concat(taken).sort();
           const newB = offB.filter((d) => taken.indexOf(d) < 0).concat(given).sort();
@@ -309,6 +360,10 @@ export function openNewRequestModal(ctx, onDone) {
       const ty = typeSel.value;
       const keys = { LEAVE: 'Leave from (first day)', SHIFT_SWAP: 'Shift swap day (both captains work that day)', EARLY_LEAVE: 'The day', LATE_PERMISSION: 'The day' };
       mount(fromLabel, [t(keys[ty] || 'From'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')]);
+      // d116: الانصراف المبكر ممكن يبقى على شيفت بدأ امبارح وممتد لبعد نص الليل، فامبارح لازم يبقى قابل للاختيار (زي فورم الكابتن) — باقي الأنواع من النهاردة، ولو تاريخ قديم اتختار وبعدين النوع اتغير يتمسح بدل ما يتبعت غلط
+      fromIn.min = ty === 'EARLY_LEAVE' ? addDays(today0, -1) : today0;
+      if (fromIn.value && fromIn.value < fromIn.min) fromIn.value = '';
+      elHint.hidden = ty !== 'EARLY_LEAVE';
       const show = { 'wrap-newreq-leave': ty === 'LEAVE', 'wrap-newreq-from': ty !== 'OFF_SWAP', 'wrap-newreq-to': ty === 'LEAVE', 'wrap-newreq-time': ty === 'EARLY_LEAVE' || ty === 'LATE_PERMISSION', 'wrap-newreq-partner': ty === 'SHIFT_SWAP' };
       for (const id in show) { const el = body.querySelector('#' + id); if (el) el.hidden = !show[id]; }
       swapPanel.hidden = ty !== 'OFF_SWAP';
