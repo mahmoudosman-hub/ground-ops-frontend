@@ -1,8 +1,8 @@
 /** Admin: captain requests (swaps, leave, sick leave with proof files, early leave). The admin's approval is what changes the schedule. */
-import { h, mount } from '../../core/dom.js';
-import { t } from '../../core/i18n.js';
-import { fmtDateTime } from '../../core/time.js';
-import { badge, button, buildForm, listPage, opt, openModal, spinner, toast, toastError, errorBox, emptyState } from '../../components/ui.js';
+import { h, mount, clear } from '../../core/dom.js';
+import { t, getLang } from '../../core/i18n.js';
+import { fmtDateTime, todayLocal } from '../../core/time.js';
+import { badge, button, listPage, opt, openModal, spinner, toast, toastError, errorBox, emptyState } from '../../components/ui.js';
 import { errorMessage } from '../../core/errors.js';
 import { clean } from './lookups.js';
 import { requestTypeLabel } from '../employee/requests.js';
@@ -49,9 +49,34 @@ export function openReview(ctx, id, onDone) {
 
 /* ── S46/d104: إنشاء أي طلب لأي كابتن من طرف الأدمن + اعتماد فوري ──
    السيرفر (adminCreateRequest — باتش S46 بـ GAS v153) هو اللي بيحكم القواعد كلها؛
-   هنا بنجمع المدخلات وبنبعت، ورسائل الأخطاء بتيجي من السيرفر زي ما هي. */
+   هنا بنجمع المدخلات وبنبعت، ورسائل الأخطاء بتيجي من السيرفر زي ما هي.
+   d110: فورم «تبديل أيام راحة» اتعاد تصميمه بالكامل (بموافقة الأدمن) على شكل أزواج
+   «يوم مع يوم» بدل التواريخ الخام:
+     1) الكابتن الأول + أيام أوافه الحالية (من getEmployeeSchedule — أسبوعين قدام)
+     2) الكابتن التاني + أيام أوافه الحالية
+     3) الأيام المراد تبديلها: زوج إجباري + زوج اختياري — كل اختيار بيتفحص فورًا
+        (عشان الزوج يبقى صحيح لازم الكابتن الأول يكون شغال في يوم أواف التاني
+        والعكس + مافيش إجازة على أي يوم)، الاختيارات الغلط بتتعطل بعلامة ✗ وسببه،
+        والطرف التاني في الزوج بيتقترح أوتوماتيك (أقرب يوم صالح).
+     4) معاينة «الأواف الجديد» قبل الإنشاء — نفس اللي السيرفر بيعمله عند الاعتماد.
+   الزوج الاختياري لو اتملأ بيتولد كطلب OFF_SWAP تاني من نفس الضغطة (السيرفر بياخد
+   زوج واحد في الطلب الواحد — بدون أي تعديل سيرفر). «Approve immediately» بقى زرين
+   واضحين بدل checkbox + فقرة شرح، وباقي الأنواع أخدت تسمية أوضح + فحص حي بسيط.
+   لو getEmployeeSchedule فشل (صلاحيات/شبكة) الفورم بيرجع للتواريخ اليدوية تلقائيًا. */
 const NEWREQ_TYPES = [['LEAVE', 'Leave'], ['SHIFT_SWAP', 'Shift swap'], ['OFF_SWAP', 'Days-off swap'], ['EARLY_LEAVE', 'Early leave'], ['LATE_PERMISSION', 'Late permission']];
 const NEWREQ_LEAVES = [['ANNUAL', 'Annual leave'], ['CASUAL', 'Casual leave (deducted from annual)'], ['SICK', 'Sick leave'], ['OTHER', 'Other leave']];
+
+// d110: اسم اليوم بلغة التطبيق + تاريخ قصير «الخميس 31/12» (نفس أسلوب employee/requests.js d79)
+const wd = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(getLang() === 'ar' ? 'ar-EG' : 'en-US', { weekday: 'short', timeZone: 'UTC' });
+const dayLbl = (d) => `${wd(d)} ${d.slice(8)}/${d.slice(5, 7)}`;
+const schedDays = (sch) => (sch && sch.days) || [];
+const rowOf = (sch, date) => schedDays(sch).find((x) => x.date === date) || null;
+const workOf = (sch, date) => { const r = rowOf(sch, date); return r && r.assignment && !r.leave ? r.assignment : null; };
+const offOf = (sch, date) => { const r = rowOf(sch, date); return !!r && r.off && !r.leave; };
+const offsOf = (sch) => schedDays(sch).filter((d) => d.off && !d.leave).map((d) => d.date);
+const pendOf = (sch, date) => { const r = rowOf(sch, date); return r && r.pending ? r.pending.length : 0; };
+const lvOn = (sch, date) => { const r = rowOf(sch, date); return !!(r && r.leave); };
+const shiftTxt = (a) => a ? `${a.start_time}→${a.end_time}${a.branch_name ? ' ' + a.branch_name : ''}` : '-';
 
 export function openNewRequestModal(ctx, onDone) {
   if (!ctx.user.permissions.includes('manage_requests')) return toastError(new Error(t('You do not have permission to do this.')));
@@ -65,66 +90,305 @@ export function openNewRequestModal(ctx, onDone) {
     const showErr = (msg) => { err.hidden = false; err.textContent = msg; };
 
     const empIn = h('input', { id: 'newreq-emp', list: 'newreq-caps', autocomplete: 'off', placeholder: capList.length ? t('Start typing to pick a captain') : t('Captain ID') });
+    const partnerIn = h('input', { id: 'newreq-partner', list: 'newreq-caps', autocomplete: 'off', placeholder: capList.length ? t('Start typing to pick a captain') : t('Captain ID') });
+    const partner2In = h('input', { id: 'newreq-partner2', list: 'newreq-caps', autocomplete: 'off', placeholder: capList.length ? t('Start typing to pick a captain') : t('Captain ID') });
     const typeSel = h('select', { id: 'newreq-type' }, NEWREQ_TYPES.map((o) => h('option', { value: o[0] }, t(o[1]))));
     const leaveSel = h('select', { id: 'newreq-leave' }, NEWREQ_LEAVES.map((o) => h('option', { value: o[0] }, t(o[1]))));
-    const fromIn = h('input', { type: 'date', id: 'newreq-from' });
-    const toIn = h('input', { type: 'date', id: 'newreq-to' });
-    const dateBIn = h('input', { type: 'date', id: 'newreq-dateb' });
+    const fromIn = h('input', { type: 'date', id: 'newreq-from', min: todayLocal() });
+    const toIn = h('input', { type: 'date', id: 'newreq-to', min: todayLocal() });
+    const mFromIn = h('input', { type: 'date', id: 'newreq-mfrom', min: todayLocal() });
+    const mDateBIn = h('input', { type: 'date', id: 'newreq-mdateb', min: todayLocal() });
     const timeIn = h('input', { type: 'time', id: 'newreq-time' });
-    const partnerIn = h('input', { id: 'newreq-partner', list: 'newreq-caps', autocomplete: 'off', placeholder: capList.length ? t('Start typing to pick a captain') : t('Captain ID') });
     const noteIn = h('textarea', { id: 'newreq-note', rows: 2, maxlength: 300, placeholder: t('Note (optional)') });
-    const approveCb = h('input', { type: 'checkbox', id: 'newreq-approve', checked: true });
+
+    /* ── حالة التبديل + جلب الجداول (بكاش — النتيجة الناجحة بس هي اللي تتكش) ── */
+    const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false };
+    const schedCache = new Map();
+    const loadSched = async (id) => {
+      if (!id) return null;
+      if (schedCache.has(id)) return schedCache.get(id);
+      let r = null;
+      try { r = await ctx.api.call('getEmployeeSchedule', { employee_id: id }); } catch (e) { r = null; }
+      if (r) schedCache.set(id, r);
+      return r;
+    };
+    const nameOf = (id) => { const c = capList.find((x) => x.employee_id === id); return c ? c.employee_name : (id || '-'); };
+    const validId = (v) => !!v && (!capList.length || capList.some((c) => c.employee_id === v));
+    const needManual = () => sw.tried && ((!!sw.ea && sw.sa === null) || (!!sw.eb && sw.sb === null));
+
+    /* ── عناصر العرض ── */
+    const chipsA = h('div', { id: 'newreq-offs-a' }), chipsB = h('div', { id: 'newreq-offs-b' });
+    const previewBox = h('div', { id: 'newreq-preview' });
+    const ssBox = h('div', { id: 'newreq-sscheck', hidden: true });
+    const elBox = h('div', { id: 'newreq-elcheck', hidden: true });
+    const lvHint = h('small', { id: 'newreq-lvhint', hidden: true });
+    const nameSpanA = h('span', {}, '-');
+    const mkPairSel = (id, key) => h('select', { id, 'data-pair': key, on: { change: (e) => { sw[key] = e.target.value; renderSwap(); } } });
+    const selY1 = mkPairSel('newreq-y1', 'y1'), selX1 = mkPairSel('newreq-x1', 'x1');
+    const selY2 = mkPairSel('newreq-y2', 'y2'), selX2 = mkPairSel('newreq-x2', 'x2');
+    const pairRow = (title, selY, selX) => h('div', { class: 'field' }, h('label', {}, title),
+      h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, selY, h('span', { class: 'hint' }, t('with')), selX));
+    const pairRows = h('div', { id: 'newreq-pairrows' },
+      pairRow(t('Pair 1 (required)'), selY1, selX1),
+      pairRow(t('Pair 2 (optional - leave empty)'), selY2, selX2),
+      h('small', { class: 'hint' }, t('Each pair swaps two days off: the day off of captain 1 goes to captain 2 and the day off of captain 2 goes to captain 1.')));
+    const manualBox = h('div', { id: 'newreq-manual', hidden: true },
+      h('p', { class: 'alert alert-warn' }, t('Could not load the schedule - fill the swap dates manually.')),
+      h('div', { class: 'field', id: 'wrap-newreq-mfrom' }, h('label', { for: 'newreq-mfrom' }, t('A day captain 1 works now (he will be off - captain 2 covers it)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mFromIn),
+      h('div', { class: 'field', id: 'wrap-newreq-mdateb' }, h('label', { for: 'newreq-mdateb' }, t('A day captain 1 is off now (he will work it - captain 2 will be off)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mDateBIn));
+    const swapPanel = h('div', { id: 'newreq-swap', hidden: true },
+      h('h3', { style: 'margin:14px 0 6px' }, t('1. Current days off'), ' — ', nameSpanA), chipsA,
+      h('h3', { style: 'margin:14px 0 6px' }, t('2. Swap with captain 2')),
+      h('div', { class: 'field' }, h('label', { for: 'newreq-partner2' }, t('The other captain'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), partner2In), chipsB,
+      h('h3', { style: 'margin:14px 0 6px' }, t('3. Days to swap')), pairRows,
+      h('h3', { style: 'margin:14px 0 6px' }, t('4. New days off (the schedule will be updated accordingly)')), previewBox,
+      manualBox);
 
     const fld = (id, label, input, hint, req) => h('div', { class: 'field', id: `wrap-${id}` }, h('label', { for: id }, t(label), req ? h('span', { class: 'req', 'aria-hidden': 'true' }, ' *') : null), input, hint ? h('small', {}, t(hint)) : null);
-    const body = h('div', { id: 'newreq-form' }, datalist,
-      fld('newreq-emp', 'Captain (ID)', empIn, capList.length ? null : 'Captains list failed to load - type the captain ID exactly.', true),
-      fld('newreq-type', 'Request type', typeSel, null, true),
-      fld('newreq-leave', 'Leave type', leaveSel, null, true),
-      fld('newreq-from', 'From', fromIn, null, true),
-      fld('newreq-to', 'To', toIn, null, true),
-      fld('newreq-dateb', 'A day you are off now (the other captain will work)', dateBIn, null, true),
-      fld('newreq-time', 'Time', timeIn, null, true),
-      fld('newreq-partner', 'The other captain', partnerIn, null, true),
-      fld('newreq-note', 'Note (optional)', noteIn),
-      h('div', { class: 'field field-check' }, approveCb, h('label', { for: 'newreq-approve' }, t('Approve immediately')), h('small', {}, t('When checked, the request is created and approved in one step with its full effect (leave days recorded, shift end changed, swaps applied). When unchecked, it goes to the normal pending list (swaps wait for the other captain first).'))),
-      err,
-      h('div', { class: 'form-actions' }, button(t('Close'), { on: { click: () => m.close() } }), button(t('Create'), { kind: 'primary', id: 'btn-newreq-send', on: { click: submit } })));
+    const fromLabel = h('label', { for: 'newreq-from' });
+    const fromFld = h('div', { class: 'field', id: 'wrap-newreq-from' }, fromLabel, fromIn);
+
+    function chipsOf(sch, id) {
+      if (!id) return h('p', { class: 'hint' }, t('Pick a captain first - his days off appear here automatically.'));
+      if (id && (id === sw.ea ? sw.loadingA : sw.loadingB)) return h('div', { class: 'hint' }, spinner(t('Loading schedule...')));
+      if (sch === null) return h('p', { class: 'hint' }, t('Could not load the schedule - the swap dates can be filled manually below.'));
+      const offs = offsOf(sch), lvs = schedDays(sch).filter((d) => d.leave).map((d) => d.date);
+      return h('div', { class: 'chips' },
+        offs.map((d) => h('span', { class: 'chip', dataset: { date: d } }, dayLbl(d), pendOf(sch, d) ? h('small', { style: 'opacity:.75' }, ' · ' + t('open request')) : null)),
+        lvs.map((d) => h('span', { class: 'chip', style: 'opacity:.6', dataset: { date: d } }, dayLbl(d), ' · ', t('On leave'))),
+        (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off in the next two weeks')) : null);
+    }
+
+    function fillPair(sel, key, side) {
+      const aOk = sw.ea && sw.sa, bOk = sw.eb && sw.sb;
+      const src = side === 'y' ? (aOk ? offsOf(sw.sa) : []) : (bOk ? offsOf(sw.sb) : []);
+      const otherKey = key === 'y1' ? 'y2' : key === 'y2' ? 'y1' : key === 'x1' ? 'x2' : 'x1';
+      const otherName = nameOf(side === 'y' ? sw.eb : sw.ea);
+      clear(sel);
+      sel.appendChild(h('option', { value: '' }, side === 'y' ? t('a day off of {a}', { a: nameOf(sw.ea) }) : t('with a day off of {b}', { b: nameOf(sw.eb) })));
+      src.forEach((d) => {
+        let mark = '', dis = sw[otherKey] === d;
+        const checker = side === 'y' ? (bOk ? sw.sb : null) : (aOk ? sw.sa : null);
+        if (checker) {
+          if (workOf(checker, d)) mark = ' — ' + otherName + ' ' + t('works that day') + ' ✓';
+          else { dis = true; mark = ' — ' + otherName + ' ' + t('is off that day too') + ' ✗'; }
+        }
+        sel.appendChild(h('option', { value: d, disabled: dis }, dayLbl(d) + mark));
+      });
+      const v = sw[key], optEl = v ? sel.querySelector('option[value="' + v + '"]') : null;
+      sel.value = optEl && !optEl.disabled ? v : '';
+      if (sel.value !== v) sw[key] = '';
+    }
+
+    function pairStatus(x, y) {
+      if (!x || !y) return { ok: false, msg: t('Pick the two days of the pair.') };
+      if (!sw.ea || !sw.eb) return { ok: false, msg: t('Pick the two captains first.') };
+      if (x === y) return { ok: false, msg: t('A days-off swap needs two different dates.') };
+      if (sw.loadingA || sw.loadingB) return { ok: false, msg: t('Loading schedule...') };
+      if (!sw.sa || !sw.sb) return { ok: false, msg: t('Could not load the schedule - fill the swap dates manually.') };
+      if (lvOn(sw.sa, x) || lvOn(sw.sb, x) || lvOn(sw.sa, y) || lvOn(sw.sb, y)) return { ok: false, msg: t('Leave is already recorded on one of the pair days.') };
+      if (!workOf(sw.sa, x) || !offOf(sw.sb, x)) return { ok: false, msg: t('On {d}: {a} must work and {b} must be off.', { d: dayLbl(x), a: nameOf(sw.ea), b: nameOf(sw.eb) }) };
+      if (!workOf(sw.sb, y) || !offOf(sw.sa, y)) return { ok: false, msg: t('On {d}: {b} must work and {a} must be off.', { d: dayLbl(y), b: nameOf(sw.eb), a: nameOf(sw.ea) }) };
+      return { ok: true, msg: t('Swap is valid - no conflicts.') };
+    }
+
+    function renderSwap() {
+      nameSpanA.textContent = nameOf(sw.ea);
+      mount(chipsA, [chipsOf(sw.sa, sw.ea)]);
+      mount(chipsB, [chipsOf(sw.sb, sw.eb)]);
+      // الاقتراح التلقائي: أول يوم صالح (الأقرب) للطرف الفاضي في كل زوج
+      if (sw.ea && sw.eb && sw.sa && sw.sb) {
+        const validX = (excl) => offsOf(sw.sb).find((d) => workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        const validY = (excl) => offsOf(sw.sa).find((d) => workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        if (sw.y1 && !sw.x1) { const c = validX([sw.y1, sw.y2, sw.x1, sw.x2]); if (c) sw.x1 = c; }
+        if (sw.x1 && !sw.y1) { const c = validY([sw.x1, sw.x2, sw.y1, sw.y2]); if (c) sw.y1 = c; }
+        if (sw.y2 && !sw.x2) { const c = validX([sw.y2, sw.y1, sw.x1, sw.x2]); if (c) sw.x2 = c; }
+        if (sw.x2 && !sw.y2) { const c = validY([sw.x2, sw.x1, sw.y1, sw.y2]); if (c) sw.y2 = c; }
+      }
+      fillPair(selY1, 'y1', 'y'); fillPair(selX1, 'x1', 'x');
+      fillPair(selY2, 'y2', 'y'); fillPair(selX2, 'x2', 'x');
+      const nodes = [];
+      if (needManual()) {
+        nodes.push(h('p', { class: 'hint' }, t('The schedule is not loaded - the server will check the dates when creating.')));
+      } else {
+        const pairs = [[sw.x1, sw.y1], [sw.x2, sw.y2]].filter((p) => p[0] && p[1]);
+        if (pairs.length && sw.ea && sw.eb && sw.sa && sw.sb) {
+          const st1 = pairStatus(pairs[0][0], pairs[0][1]);
+          const st2 = pairs[1] ? pairStatus(pairs[1][0], pairs[1][1]) : null;
+          const allOk = st1.ok && (!st2 || st2.ok);
+          nodes.push(h('div', { class: `alert ${allOk ? 'alert-ok' : 'alert-warn'}`, id: 'newreq-swap-check' }, allOk ? st1.msg : (st1.ok ? st2.msg : st1.msg)));
+          const offA = offsOf(sw.sa), offB = offsOf(sw.sb);
+          const given = pairs.map((p) => p[1]), taken = pairs.map((p) => p[0]);
+          const newA = offA.filter((d) => given.indexOf(d) < 0).concat(taken).sort();
+          const newB = offB.filter((d) => taken.indexOf(d) < 0).concat(given).sort();
+          nodes.push(h('p', { id: 'newreq-prev-a' }, h('strong', {}, nameOf(sw.ea) + ': '), t('was') + ' [' + offA.map(dayLbl).join(' · ') + '] ' + t('becomes') + ' [' + newA.map(dayLbl).join(' · ') + ']'));
+          nodes.push(h('p', { id: 'newreq-prev-b' }, h('strong', {}, nameOf(sw.eb) + ': '), t('was') + ' [' + offB.map(dayLbl).join(' · ') + '] ' + t('becomes') + ' [' + newB.map(dayLbl).join(' · ') + ']'));
+          pairs.forEach((p, i) => {
+            const st = pairStatus(p[0], p[1]);
+            if (!st.ok) return; // أسطر التفاصيل للأنجاز الصحيح بس
+            const ax = workOf(sw.sa, p[0]), by = workOf(sw.sb, p[1]);
+            nodes.push(h('p', { class: 'hint', id: 'newreq-dayline-a' + i }, dayLbl(p[0]) + ': ' + nameOf(sw.ea) + ' ' + t('was working') + ' ' + shiftTxt(ax) + ' ' + t('becomes day off') + ' · ' + nameOf(sw.eb) + ' ' + t('was off') + ' ' + t('and covers') + ' ' + shiftTxt(ax)));
+            nodes.push(h('p', { class: 'hint', id: 'newreq-dayline-b' + i }, dayLbl(p[1]) + ': ' + nameOf(sw.eb) + ' ' + t('was working') + ' ' + shiftTxt(by) + ' ' + t('becomes day off') + ' · ' + nameOf(sw.ea) + ' ' + t('was off') + ' ' + t('and covers') + ' ' + shiftTxt(by)));
+          });
+          const pendDays = pairs.reduce((acc, p) => acc.concat(p), []).filter((d) => pendOf(sw.sa, d) || pendOf(sw.sb, d));
+          if (pendDays.length) nodes.push(h('p', { class: 'hint' }, t('Note: an open request already touches {d}.', { d: pendDays.map(dayLbl).join(' · ') })));
+        } else {
+          nodes.push(h('p', { class: 'hint' }, t('Pick the swap days above - the new days off appear here before creating.')));
+        }
+      }
+      mount(previewBox, nodes);
+    }
+
+    async function renderSS() {
+      const d = fromIn.value, pid = partnerIn.value.trim().toUpperCase(), eid = empIn.value.trim().toUpperCase();
+      if (typeSel.value !== 'SHIFT_SWAP' || !d || !pid || !eid || pid === eid || !validId(eid) || !validId(pid)) { clear(ssBox); return; }
+      mount(ssBox, [h('div', { class: 'hint' }, spinner(t('Checking the day...')))]);
+      const sa2 = await loadSched(eid), sb2 = await loadSched(pid);
+      if (typeSel.value !== 'SHIFT_SWAP' || fromIn.value !== d) return;
+      if (!sa2 || !sb2) { mount(ssBox, [h('p', { class: 'hint' }, t('The schedule is not loaded - the server will check the dates when creating.'))]); return; }
+      const aw = workOf(sa2, d), bw = workOf(sb2, d);
+      if (!aw || !bw) { mount(ssBox, [h('p', { class: 'alert alert-warn' }, t('Both captains need a shift on {d} to swap shifts.', { d: dayLbl(d) }))]); return; }
+      if (aw.shift_name === bw.shift_name && aw.branch_name === bw.branch_name && aw.start_time === bw.start_time && aw.end_time === bw.end_time) { mount(ssBox, [h('p', { class: 'alert alert-warn' }, t('Both captains already have the same shift that day.'))]); return; }
+      mount(ssBox, [h('p', { class: 'alert alert-ok' }, dayLbl(d) + ': ' + nameOf(eid) + ' ' + shiftTxt(aw) + ' ↔ ' + nameOf(pid) + ' ' + shiftTxt(bw) + ' ✓')]);
+    }
+
+    async function renderEL() {
+      const d = fromIn.value, eid = empIn.value.trim().toUpperCase();
+      const on = typeSel.value === 'EARLY_LEAVE' || typeSel.value === 'LATE_PERMISSION';
+      if (!on || !d || !eid || !validId(eid)) { clear(elBox); return; }
+      mount(elBox, [h('div', { class: 'hint' }, spinner(t('Loading schedule...')))]);
+      const s2 = await loadSched(eid);
+      if (!(typeSel.value === 'EARLY_LEAVE' || typeSel.value === 'LATE_PERMISSION') || fromIn.value !== d) return;
+      if (!s2) { clear(elBox); return; }
+      const w = workOf(s2, d);
+      mount(elBox, [h('p', { class: 'hint' }, w ? t('{a} works {s} on {d}.', { a: nameOf(eid), s: shiftTxt(w), d: dayLbl(d) }) : t('{a} has no shift on {d}.', { a: nameOf(eid), d: dayLbl(d) }))]);
+    }
+
+    function renderLV() {
+      if (typeSel.value !== 'LEAVE' || !fromIn.value) { lvHint.hidden = true; return; }
+      const tail = toIn.value && toIn.value !== fromIn.value ? ' → ' + dayLbl(toIn.value) : '';
+      lvHint.hidden = false;
+      lvHint.textContent = dayLbl(fromIn.value) + tail;
+    }
 
     const paint = () => {
       const ty = typeSel.value;
-      const show = { 'wrap-newreq-leave': ty === 'LEAVE', 'wrap-newreq-to': ty === 'LEAVE', 'wrap-newreq-dateb': ty === 'OFF_SWAP', 'wrap-newreq-time': ty === 'EARLY_LEAVE' || ty === 'LATE_PERMISSION', 'wrap-newreq-partner': ty === 'SHIFT_SWAP' || ty === 'OFF_SWAP' };
-      for (const id in show) { const el = body.querySelector(`#${id}`); if (el) el.hidden = !show[id]; }
+      const keys = { LEAVE: 'Leave from (first day)', SHIFT_SWAP: 'Shift swap day (both captains work that day)', EARLY_LEAVE: 'The day', LATE_PERMISSION: 'The day' };
+      mount(fromLabel, [t(keys[ty] || 'From'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')]);
+      const show = { 'wrap-newreq-leave': ty === 'LEAVE', 'wrap-newreq-from': ty !== 'OFF_SWAP', 'wrap-newreq-to': ty === 'LEAVE', 'wrap-newreq-time': ty === 'EARLY_LEAVE' || ty === 'LATE_PERMISSION', 'wrap-newreq-partner': ty === 'SHIFT_SWAP' };
+      for (const id in show) { const el = body.querySelector('#' + id); if (el) el.hidden = !show[id]; }
+      swapPanel.hidden = ty !== 'OFF_SWAP';
+      ssBox.hidden = ty !== 'SHIFT_SWAP';
+      elBox.hidden = !(ty === 'EARLY_LEAVE' || ty === 'LATE_PERMISSION');
+      manualBox.hidden = ty !== 'OFF_SWAP' || !needManual();
+      pairRows.hidden = ty === 'OFF_SWAP' && needManual();
+      renderSwap(); renderLV();
+      renderSS(); renderEL();
     };
-    typeSel.addEventListener('change', paint); paint();
 
-    async function submit() {
+    const body = h('div', { id: 'newreq-form' }, datalist,
+      fld('newreq-emp', 'Captain (ID)', empIn, capList.length ? null : 'Captains list failed to load - type the captain ID exactly.', true),
+      fld('newreq-type', 'Request type', typeSel, null, true),
+      swapPanel,
+      fld('newreq-leave', 'Leave type', leaveSel, null, true),
+      fromFld,
+      lvHint,
+      fld('newreq-to', 'To', toIn, null, true),
+      fld('newreq-time', 'Time', timeIn, null, true),
+      fld('newreq-partner', 'The other captain', partnerIn, null, true),
+      ssBox, elBox,
+      fld('newreq-note', 'Note (optional)', noteIn),
+      err,
+      h('div', { class: 'form-actions' },
+        button(t('Close'), { on: { click: () => m.close() } }),
+        button(t('Create as pending'), { id: 'btn-newreq-pending', on: { click: () => submit('pending') } }),
+        button(t('Create + approve now'), { kind: 'primary', id: 'btn-newreq-send', on: { click: () => submit('approve') } })));
+
+    const onEmp = async () => {
+      const v = empIn.value.trim().toUpperCase();
+      sw.ea = validId(v) ? v : ''; sw.loadingA = !!sw.ea; sw.sa = null; sw.tried = false;
+      paint();
+      if (sw.ea) { sw.sa = await loadSched(sw.ea); sw.loadingA = false; sw.tried = true; paint(); }
+    };
+    const onPartner2 = async () => {
+      const v = partner2In.value.trim().toUpperCase();
+      sw.eb = validId(v) ? v : ''; sw.loadingB = !!sw.eb; sw.sb = null; sw.tried = false;
+      paint();
+      if (sw.eb) { sw.sb = await loadSched(sw.eb); sw.loadingB = false; sw.tried = true; paint(); }
+    };
+    const onPartner = () => { partner2In.value = partnerIn.value; renderSS(); };
+    empIn.addEventListener('change', onEmp);
+    partnerIn.addEventListener('change', onPartner);
+    partner2In.addEventListener('change', onPartner2);
+    fromIn.addEventListener('change', () => { renderSS(); renderEL(); renderLV(); });
+    toIn.addEventListener('change', renderLV);
+    typeSel.addEventListener('change', paint);
+    paint();
+
+    function offSwapPairs() {
+      if (needManual()) {
+        const x = mFromIn.value, y = mDateBIn.value;
+        return x && y ? [{ x, y }] : [];
+      }
+      const out = [];
+      if (sw.x1 && sw.y1) out.push({ x: sw.x1, y: sw.y1 });
+      if (sw.x2 && sw.y2) out.push({ x: sw.x2, y: sw.y2 });
+      return out;
+    }
+
+    async function submit(mode) {
       err.hidden = true;
       const ty = typeSel.value, empId = empIn.value.trim().toUpperCase();
       if (!empId) return showErr(t('Choose the captain'));
       if (capList.length && !capList.some((c) => c.employee_id === empId)) return showErr(t('Unknown captain ID.'));
-      const payload = { employee_id: empId, type: ty, approve: approveCb.checked, note: noteIn.value.trim() || undefined };
+      const payload = { employee_id: empId, type: ty, approve: mode === 'approve', note: noteIn.value.trim() || undefined };
+      let payloads;
       if (ty === 'LEAVE') {
         payload.leave_type = leaveSel.value; payload.date_from = fromIn.value; payload.date_to = toIn.value || fromIn.value;
-        if (!payload.date_from) return showErr(t('From') + ' - ' + t('must be a date'));
+        if (!payload.date_from) return showErr(t('Leave from (first day)') + ' - ' + t('must be a date'));
+        if (payload.date_to < payload.date_from) return showErr(t('The end date is before the start date.'));
+        payloads = [payload];
       } else if (ty === 'SHIFT_SWAP' || ty === 'OFF_SWAP') {
-        payload.date_from = fromIn.value; payload.partner_id = partnerIn.value.trim().toUpperCase();
-        if (!payload.date_from) return showErr(t('From') + ' - ' + t('must be a date'));
-        if (!payload.partner_id) return showErr(t('Choose the other captain first.'));
-        if (payload.partner_id === empId) return showErr(t('The two captains must be different.'));
-        if (ty === 'OFF_SWAP') payload.date_b = dateBIn.value;
+        const pid = (ty === 'OFF_SWAP' ? partner2In : partnerIn).value.trim().toUpperCase();
+        if (!pid) return showErr(t('Choose the other captain first.'));
+        if (pid === empId) return showErr(t('The two captains must be different.'));
+        payload.partner_id = pid;
+        if (ty === 'SHIFT_SWAP') {
+          if (!fromIn.value) return showErr(t('Shift swap day (both captains work that day)') + ' - ' + t('must be a date'));
+          payload.date_from = fromIn.value;
+          payloads = [payload];
+        } else {
+          const ps = offSwapPairs();
+          if (!ps.length) return showErr(t('Pick the two days of the first pair.'));
+          if (!needManual()) {
+            const st1 = pairStatus(ps[0].x, ps[0].y); if (!st1.ok) return showErr(st1.msg);
+            if (ps[1]) { const st2 = pairStatus(ps[1].x, ps[1].y); if (!st2.ok) return showErr(st2.msg); }
+          }
+          payloads = ps.map((p) => Object.assign({}, payload, { date_from: p.x, date_b: p.y }));
+        }
       } else {
         payload.date_from = fromIn.value; payload.time_value = timeIn.value;
-        if (!payload.date_from) return showErr(t('From') + ' - ' + t('must be a date'));
+        if (!payload.date_from) return showErr(t('The day') + ' - ' + t('must be a date'));
         if (!payload.time_value) return showErr(t('Time') + ' - ' + t('must be a time'));
+        payloads = [payload];
       }
-      const btn = body.querySelector('#btn-newreq-send'); if (btn) btn.disabled = true;
-      try {
-        const res = await ctx.api.call('adminCreateRequest', payload);
-        m.close();
-        const st = res.request && res.request.status;
-        toast(res.result || (res.approved ? t('Request created and approved') : st === 'PENDING_PARTNER' ? t('Request created - waiting for the other captain') : t('Request created - waiting for the admin')), 'ok', 8000);
-        if (onDone) onDone();
-      } catch (e) { showErr(errorMessage(e)); } finally { if (btn) btn.disabled = false; }
+      const bA = body.querySelector('#btn-newreq-send'), bP = body.querySelector('#btn-newreq-pending');
+      if (bA) bA.disabled = true;
+      if (bP) bP.disabled = true;
+      let done = 0, last = null;
+      for (const p of payloads) {
+        try { last = await ctx.api.call('adminCreateRequest', p); done++; }
+        catch (e) {
+          showErr(done ? t('{n} of the swaps were created OK, then this one failed', { n: done }) + ': ' + errorMessage(e) : errorMessage(e));
+          if (bA) bA.disabled = false;
+          if (bP) bP.disabled = false;
+          return;
+        }
+      }
+      m.close();
+      const swapish = ty === 'OFF_SWAP' || ty === 'SHIFT_SWAP';
+      toast(mode === 'approve' ? ((last && last.result) || t('Request created and approved')) : (swapish ? t('Request created - waiting for the other captain') : t('Request created - waiting for the admin')), 'ok', 8000);
+      if (onDone) onDone();
     }
 
     m.setBody(body);
