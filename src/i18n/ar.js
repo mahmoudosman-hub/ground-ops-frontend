@@ -886,6 +886,22 @@ AR['No day can be swapped this week: you appear off every day this week, so your
 // d116 — الانصراف المبكر على شيفت بدأ امبارح وممتد لبعد نص الليل: امبارح قابل للاختيار في فورم الأدمن
 AR['For a shift that started yesterday and runs past midnight, pick yesterday.'] = 'لو الشيفت بدأ امبارح وممتد لبعد نص الليل، اختار تاريخ امبارح.';
 
+// تبسيط تبديل الأواف — اليوم التاني اختياري، وإجازة حقيقية مميزة عن الأواف
+AR['Add another day (optional)'] = 'أضف يوم تاني (اختياري)';
+AR['Casual leave'] = 'إجازة اعتيادية';
+AR['Tap one of your days off and one of his - that is one swap. A second day is optional.'] = 'دوس على يوم أواف من عندك ويوم أواف من عنده — دي تبديلة واحدة. اليوم التاني اختياري.';
+AR['You have no shift that day'] = 'مالكش شيفت في اليوم ده';
+AR['You have no shift'] = 'مالكش شيفت';
+AR['Tap one day off from each captain - that is one swap. A second day is optional.'] = 'دوس على يوم أواف من كل كابتن — دي تبديلة واحدة. اليوم التاني اختياري.';
+AR['Second day: tap one more day from each captain (badge 2).'] = 'اليوم التاني: دوس على يوم كمان من كل كابتن (علامة 2).';
+AR['Remove second day'] = 'إلغاء اليوم التاني';
+AR['{a} is on leave that day'] = '{a} في إجازة في اليوم ده';
+AR['{a} is off that day too'] = '{a} أواف في اليوم ده برضه';
+AR['{a} and {b} have no day off this week - try another week.'] = '{a} و{b} مالهمش يوم أواف في الأسبوع ده — جرّب أسبوع تاني.';
+AR['{a} has no day off this week - try another week.'] = '{a} مالهوش يوم أواف في الأسبوع ده — جرّب أسبوع تاني.';
+AR['{a} and {b} are off on the same days this week - nothing to swap. Try another week.'] = '{a} و{b} أواف في نفس الأيام في الأسبوع ده — مفيش حاجة تتبدل. جرّب أسبوع تاني.';
+AR["All of {a}'s days off this week fall on days {b} is not working (off or on leave) - nothing to swap. Try another week."] = 'كل أيام أواف {a} في الأسبوع ده واقعة على أيام {b} مش شغال فيها (أواف أو إجازة) — مفيش حاجة تتبدل. جرّب أسبوع تاني.';
+
 // دمج قاموس الأدمن القديم (admin-translations.js) — المفاتيح اللي مكتوبة فوق ليها الأولوية دايماً
 try {
   const legacy = (globalThis.GOPS_ADMIN_I18N && globalThis.GOPS_ADMIN_I18N.ui) || {};

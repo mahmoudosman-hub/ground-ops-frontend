@@ -27,7 +27,7 @@ export function openReview(ctx, id, onDone) {
       const { request: r } = await ctx.api.call('getRequest', { request_id: id }); const picked = {};
       const dates = r.type === 'LEAVE' ? r.dates : null; (dates || []).forEach((d) => { picked[d] = true; });
       const dateBox = dates ? h('fieldset', { class: 'field', id: 'approve-dates' }, h('legend', {}, t('Days to approve')), dates.map((d) => { const day = (r.schedule || []).find((x) => x.date === d), cb = h('input', { type: 'checkbox', checked: true, value: d, on: { change: (e) => { picked[d] = e.target.checked; } } });
-        return h('label', { class: 'inline' }, cb, ' ', d, day && day.assignment ? ` (${day.assignment.start_time}-${day.assignment.end_time})` : day && day.leave ? ` (${day.leave.leave_type})` : ` (${t('day off')})`, ' '); })) : null;
+        return h('label', { class: 'inline' }, cb, ' ', d, day && day.assignment ? ` (${day.assignment.start_time}-${day.assignment.end_time})` : day && day.leave && day.leave.leave_type !== 'OFF' ? ` (${day.leave.leave_type})` : ` (${t('day off')})`, ' '); })) : null;
       const note = h('textarea', { id: 'decision-note', rows: 2, maxlength: 300, placeholder: t('Note for the captain (optional)') });
       const act = async (decision) => {
         const body = { request_id: r.request_id, decision, note: note.value.trim() || undefined };
@@ -71,11 +71,17 @@ const wd = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(getLang() === 'a
 const dayLbl = (d) => `${wd(d)} ${d.slice(8)}/${d.slice(5, 7)}`;
 const schedDays = (sch) => (sch && sch.days) || [];
 const rowOf = (sch, date) => schedDays(sch).find((x) => x.date === date) || null;
-const workOf = (sch, date) => { const r = rowOf(sch, date); return r && r.assignment && !r.leave ? r.assignment : null; };
-const offOf = (sch, date) => { const r = rowOf(sch, date); return !!r && r.off && !r.leave; };
-const offsOf = (sch) => schedDays(sch).filter((d) => d.off && !d.leave).map((d) => d.date);
+/* أيام الأواف بتيجي من الروستر كـ leave:{leave_type:'OFF'} و off:false — فاليوم أواف لو
+   off أو إجازته نوعها OFF (ومفيش شيفت)، والإجازة الحقيقية أي نوع غير OFF. التعامل
+   الدفاعي ده بيخلي الفورم شغال صح سواء السيرفر صلّح scheduleFor أو لسه. */
+const isOffDay = (d) => !!d && !d.assignment && (!!d.off || !!(d.leave && d.leave.leave_type === 'OFF'));
+const isLvDay = (d) => !!d && !!(d.leave && d.leave.leave_type !== 'OFF');
+const workOf = (sch, date) => { const r = rowOf(sch, date); return r && r.assignment && !isLvDay(r) ? r.assignment : null; };
+const offOf = (sch, date) => isOffDay(rowOf(sch, date));
+const offsOf = (sch) => schedDays(sch).filter(isOffDay).map((d) => d.date);
 const pendOf = (sch, date) => { const r = rowOf(sch, date); return r && r.pending ? r.pending.length : 0; };
-const lvOn = (sch, date) => { const r = rowOf(sch, date); return !!(r && r.leave); };
+const lvOn = (sch, date) => isLvDay(rowOf(sch, date));
+const LV_SHORT = { ANNUAL: 'Annual leave', CASUAL: 'Casual leave', SICK: 'Sick leave', OTHER: 'Other leave' };
 const shiftTxt = (a) => a ? `${a.start_time}→${a.end_time}${a.branch_name ? ' ' + a.branch_name : ''}` : '-';
 
 export function openNewRequestModal(ctx, onDone) {
@@ -140,9 +146,8 @@ export function openNewRequestModal(ctx, onDone) {
     // والدوسة على اليوم المختار بتلغيه. الزوج التاني مستخبي ورا زر «إضافة تبديلة تانية».
     const pair2Box = h('div', { id: 'newreq-pair2' });
     const pairRows = h('div', { id: 'newreq-pairrows' },
-      h('p', { class: 'hint' }, t('Tap a day off from each captain - the swap is built for you below.')),
-      pair2Box,
-      h('small', { class: 'hint' }, t('Each pair swaps two days off: the day off of captain 1 goes to captain 2 and the day off of captain 2 goes to captain 1.')));
+      h('p', { class: 'hint' }, t('Tap one day off from each captain - that is one swap. A second day is optional.')),
+      pair2Box);
     const manualBox = h('div', { id: 'newreq-manual', hidden: true },
       h('p', { class: 'alert alert-warn' }, t('Could not load the schedule - fill the swap dates manually.')),
       h('div', { class: 'field', id: 'wrap-newreq-mfrom' }, h('label', { for: 'newreq-mfrom' }, t('A day captain 1 works now (he will be off - captain 2 covers it)'), h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), mFromIn),
@@ -190,7 +195,7 @@ export function openNewRequestModal(ctx, onDone) {
       if (!id) return h('p', { class: 'hint' }, t('Pick a captain first - his days off appear here automatically.'));
       if (id && (id === sw.ea ? sw.loadingA : sw.loadingB)) return h('div', { class: 'hint' }, spinner(t('Loading schedule...')));
       if (sch === null) return h('p', { class: 'hint' }, t('Could not load the schedule - the swap dates can be filled manually below.'));
-      const offs = offsOf(sch).filter(inPeriod), lvs = schedDays(sch).filter((d) => d.leave && inPeriod(d.date)).map((d) => d.date); // d115: أيام الفترة المختارة بس
+      const offs = offsOf(sch).filter(inPeriod), lvs = schedDays(sch).filter((d) => isLvDay(d) && inPeriod(d.date)); // d115: أيام الفترة المختارة بس — والإجازة الحقيقية بس (OFF أواف قابل للدوس)
       const k1 = side === 'y' ? 'y1' : 'x1', k2 = side === 'y' ? 'y2' : 'x2';
       const other = side === 'y' ? sw.sb : sw.sa, otherName = nameOf(side === 'y' ? sw.eb : sw.ea);
       return h('div', { class: 'chips' },
@@ -200,13 +205,13 @@ export function openNewRequestModal(ctx, onDone) {
           const bad = !pairNo && other && !workOf(other, d);
           return h('button', { type: 'button', class: 'chip chip-btn' + (pairNo ? ' chip-sel-' + (side === 'y' ? 'a' : 'b') : '') + (bad ? ' chip-dim' : ''),
             dataset: { date: d, side }, disabled: !!bad, 'aria-pressed': pairNo ? 'true' : 'false',
-            title: bad ? otherName + ' ' + t('is off that day too') + ' ✗' : '',
+            title: bad ? t(lvOn(other, d) ? '{a} is on leave that day' : '{a} is off that day too', { a: otherName }) + ' ✗' : '',
             on: { click: () => pickChip(side, d) } },
             pairNo ? h('span', { class: 'chip-badge' }, String(pairNo)) : null,
             dayLbl(d), pendOf(sch, d) ? h('small', { style: 'opacity:.75' }, ' · ' + t('open request')) : null,
             bad ? h('small', { style: 'opacity:.75' }, ' ✗') : null);
         }),
-        lvs.map((d) => h('span', { class: 'chip chip-dim', dataset: { date: d } }, dayLbl(d), ' · ', t('On leave'))),
+        lvs.map((d) => h('span', { class: 'chip chip-dim chip-leave', dataset: { date: d.date } }, dayLbl(d.date), ' · ', t(LV_SHORT[d.leave.leave_type] || 'On leave'))),
         (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off this week')) : null);
     }
 
@@ -224,9 +229,9 @@ export function openNewRequestModal(ctx, onDone) {
 
     function renderPair2() {
       mount(pair2Box, [sw.pair2
-        ? h('div', { class: 'btn-row' }, h('span', { class: 'hint' }, t('Second swap: tap one more day from each captain (badge 2).')),
-            button(t('Remove second swap'), { small: true, id: 'btn-pair2-off', on: { click: () => { sw.pair2 = false; sw.y2 = ''; sw.x2 = ''; renderSwap(); } } }))
-        : button(t('Add a second swap (optional)'), { small: true, id: 'btn-pair2-on', on: { click: () => { sw.pair2 = true; renderSwap(); } } })]);
+        ? h('div', { class: 'btn-row' }, h('span', { class: 'hint' }, t('Second day: tap one more day from each captain (badge 2).')),
+            button(t('Remove second day'), { small: true, id: 'btn-pair2-off', on: { click: () => { sw.pair2 = false; sw.y2 = ''; sw.x2 = ''; renderSwap(); } } }))
+        : button(t('Add another day (optional)'), { small: true, id: 'btn-pair2-on', on: { click: () => { sw.pair2 = true; renderSwap(); } } })]);
     }
 
     function pairStatus(x, y) {
@@ -261,26 +266,24 @@ export function openNewRequestModal(ctx, onDone) {
       // d111: بعد الاقتراح التلقائي نعيد رسم الـchips عشان الاختيار المقترح يبان ملوّن
       mount(chipsA, [chipsOf(sw.sa, sw.ea, 'y')]);
       mount(chipsB, [chipsOf(sw.sb, sw.eb, 'x')]);
-      /* d115: لو مفيش ولا زوج صالح في الفترة المعروضة، كل الـchips بتبقى مقفولة ✗
-         والسبب كان tooltip بس — الأدمن افتكر الفورم بايظ. السبب المعتاد: السيرفر بيعتبر
-         اليوم اللي مالوش تعيين شيفت «أواف»، فلو شيفتات الفترة لسه ما اتعينتش الكل بيبان
-         أواف كل يوم. كشف الجدول الناقص: أكتر من 3 أيام أواف (من غير إجازة) في أسبوع
-         واحد — الطبيعي يومين، فـ4+ علامة محافظة إن التعيينات ناقصة. التنبيه بيختفي
-         لو فيه زوج مختار فعلًا (ممكن يكون من فترة تانية والاختيار محفوظ). */
+      /* لو مفيش ولا زوج صالح في الأسبوع المعروض: سطر واحد قصير بالسبب الحقيقي المحسوب
+         من الجدول نفسه (مين مالوش أواف أصلًا / الأواف واقع على أواف أو إجازة التاني).
+         بيختفي لو فيه زوج مختار فعلًا (ممكن يكون من أسبوع تاني والاختيار محفوظ). */
       mount(swapAlertBox, []);
       if (sw.ea && sw.eb && sw.sa && sw.sb && !sw.loadingA && !sw.loadingB && !(sw.x1 && sw.y1)) {
-        const okX = offsOf(sw.sb).filter((d) => inPeriod(d) && workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d));
-        const okY = offsOf(sw.sa).filter((d) => inPeriod(d) && workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d));
-        const pairExists = okX.some((x) => okY.some((y) => y !== x));
-        const incomplete = [offsOf(sw.sa).filter(inPeriod).length > 3 ? nameOf(sw.ea) : '', offsOf(sw.sb).filter(inPeriod).length > 3 ? nameOf(sw.eb) : ''].filter(Boolean);
-        if (!pairExists) {
-          mount(swapAlertBox, [h('div', { class: 'alert alert-warn', id: 'newreq-noswap', style: 'margin-top:10px' },
-            incomplete.length
-              ? t('No swappable days this week between {a} and {b}: both appear off on the same days, so every day above is locked. {names} has far more days off than usual this week - shifts for this week are probably not assigned yet. Try another week above, or assign the schedule first.', { a: nameOf(sw.ea), b: nameOf(sw.eb), names: incomplete.join(' + ') })
-              : t('No swappable days this week between {a} and {b}: both are off on the same days, and a swap needs each captain working on the other one\'s day off. Try another week above or another captain.', { a: nameOf(sw.ea), b: nameOf(sw.eb) }))]);
-        } else if (incomplete.length) {
-          mount(swapAlertBox, [h('div', { class: 'alert alert-warn', id: 'newreq-schedwarn', style: 'margin-top:10px' },
-            t('Note: {names} has far more days off than usual this week - shifts for part of this week may not be assigned yet. You can still swap the available days.', { names: incomplete.join(' + ') }))]);
+        const offsA = offsOf(sw.sa).filter(inPeriod), offsB = offsOf(sw.sb).filter(inPeriod);
+        const okX = offsB.filter((d) => workOf(sw.sa, d));
+        const okY = offsA.filter((d) => workOf(sw.sb, d));
+        if (!okX.length || !okY.length) {
+          const a = nameOf(sw.ea), b = nameOf(sw.eb);
+          const sameDays = offsA.length && offsA.length === offsB.length && offsA.every((d) => offsB.indexOf(d) >= 0);
+          const msg = !offsA.length && !offsB.length ? t('{a} and {b} have no day off this week - try another week.', { a, b })
+            : !offsA.length ? t('{a} has no day off this week - try another week.', { a })
+            : !offsB.length ? t('{a} has no day off this week - try another week.', { a: b })
+            : sameDays ? t('{a} and {b} are off on the same days this week - nothing to swap. Try another week.', { a, b })
+            : !okY.length ? t('All of {a}\'s days off this week fall on days {b} is not working (off or on leave) - nothing to swap. Try another week.', { a, b })
+            : t('All of {a}\'s days off this week fall on days {b} is not working (off or on leave) - nothing to swap. Try another week.', { a: b, b: a });
+          mount(swapAlertBox, [h('div', { class: 'alert alert-warn', id: 'newreq-noswap', style: 'margin-top:10px' }, msg)]);
         }
       }
       const nodes = [];
