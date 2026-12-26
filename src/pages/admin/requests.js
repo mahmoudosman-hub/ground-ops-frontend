@@ -109,12 +109,16 @@ export function openNewRequestModal(ctx, onDone) {
 
     /* ── حالة التبديل + جلب الجداول (بكاش — النتيجة الناجحة بس هي اللي تتكش) ── */
     /* d115: اختيار الفترة فوق الكروت — الأدمن اشتكى إن الأسبوع الحالي مش باين وسط
-       أسبوعين مخلوطين. 4 فترات × 7 أيام من النهاردة، والجدول بيتحمّل مرة واحدة
-       للـ28 يوم كلهم (السيرفر بيقبل date_from/date_to لحد 62 يوم) والتنقل بين
-       الفترات عرض بس من غير طلبات جديدة. الاختيار اللي اتعمل في فترة بيفضل محفوظ
-       لو بدّلت الفترة (الملخص تحت بيوريه) بدل ما يتمسح بصمت. */
+       أسبوعين مخلوطين. الاختيار اللي اتعمل في فترة بيفضل محفوظ لو بدّلت الفترة
+       (الملخص تحت بيوريه) بدل ما يتمسح بصمت.
+       الأسبوع بقى أسبوع تقويمي ثابت من الأحد للسبت (مش 7 أيام متحركة من النهاردة):
+       الأسبوع الحالي يبدأ أحد الأسبوع ده حتى لو النهاردة في نصه، والأيام اللي عدت
+       منه باينة في الكروت بس مقفولة (مفيش تبديل في الماضي). الجدول بيتحمّل مرة
+       واحدة من أحد الأسبوع الحالي لسبت الأسبوع الرابع (28 يوم، جوه حد السيرفر 62)
+       والتنقل بين الأسابيع عرض بس من غير طلبات جديدة. */
     const today0 = todayLocal();
-    const PERIODS = [0, 1, 2, 3].map((i) => ({ from: addDays(today0, i * 7), to: addDays(today0, i * 7 + 6),
+    const sunday0 = addDays(today0, -new Date(today0 + 'T12:00:00Z').getUTCDay()); // أحد الأسبوع الحالي
+    const PERIODS = [0, 1, 2, 3].map((i) => ({ from: addDays(sunday0, i * 7), to: addDays(sunday0, i * 7 + 6),
       label: ['Current week', 'Next week', 'In 2 weeks', 'In 3 weeks'][i] }));
     const inPeriod = (d) => d >= PERIODS[sw.period].from && d <= PERIODS[sw.period].to;
     const sw = { ea: '', eb: '', sa: null, sb: null, loadingA: false, loadingB: false, y1: '', x1: '', y2: '', x2: '', tried: false, pair2: false, hold: {}, period: 0 }; // d111: pair2 = الزوج التاني مفتوح؟ hold = مفاتيح اتلغت يدويًا فالاقتراح التلقائي مايرجعهاش
@@ -123,8 +127,11 @@ export function openNewRequestModal(ctx, onDone) {
       if (!id) return null;
       if (schedCache.has(id)) return schedCache.get(id);
       let r = null;
-      // d116: البداية من امبارح عشان فحص الانصراف المبكر يشوف شيفت امبارح اللي ممتد لبعد نص الليل (كروت التبديل مفلترة بالفترة فمش بيظهر فيها)
-      try { r = await ctx.api.call('getEmployeeSchedule', { employee_id: id, date_from: addDays(today0, -1), date_to: addDays(today0, 27) }); } catch (e) { r = null; }
+      // البداية الأبكر بين أحد الأسبوع الحالي وامبارح: الأحد عشان أيام الأسبوع اللي عدت تبان
+      // في الكروت (مقفولة)، وامبارح عشان فحص الانصراف المبكر (d116) يشوف شيفت امبارح الممتد
+      // لبعد نص الليل لو النهاردة الأحد. النهاية سبت الأسبوع الرابع.
+      const fetchFrom = addDays(today0, -1) < sunday0 ? addDays(today0, -1) : sunday0;
+      try { r = await ctx.api.call('getEmployeeSchedule', { employee_id: id, date_from: fetchFrom, date_to: addDays(sunday0, 27) }); } catch (e) { r = null; }
       if (r) schedCache.set(id, r);
       return r;
     };
@@ -201,15 +208,17 @@ export function openNewRequestModal(ctx, onDone) {
       return h('div', { class: 'chips' },
         offs.map((d) => {
           const pairNo = sw[k1] === d ? 1 : sw[k2] === d ? 2 : 0;
-          // اليوم ماينفعش لو الكابتن التاني راحة فيه برضه (نفس فحص القوائم القديم)
-          const bad = !pairNo && other && !workOf(other, d);
+          const past = d < today0; // يوم عدى من الأسبوع الحالي: باين بس مقفول — مفيش تبديل في الماضي
+          // اليوم ماينفعش لو عدى، أو لو الكابتن التاني راحة فيه برضه (نفس فحص القوائم القديم)
+          const bad = past || (!pairNo && other && !workOf(other, d));
           return h('button', { type: 'button', class: 'chip chip-btn' + (pairNo ? ' chip-sel-' + (side === 'y' ? 'a' : 'b') : '') + (bad ? ' chip-dim' : ''),
             dataset: { date: d, side }, disabled: !!bad, 'aria-pressed': pairNo ? 'true' : 'false',
-            title: bad ? t(lvOn(other, d) ? '{a} is on leave that day' : '{a} is off that day too', { a: otherName }) + ' ✗' : '',
+            title: past ? t('Past day - swaps are only for today or later') + ' ✗'
+              : bad ? t(lvOn(other, d) ? '{a} is on leave that day' : '{a} is off that day too', { a: otherName }) + ' ✗' : '',
             on: { click: () => pickChip(side, d) } },
             pairNo ? h('span', { class: 'chip-badge' }, String(pairNo)) : null,
             dayLbl(d), pendOf(sch, d) ? h('small', { style: 'opacity:.75' }, ' · ' + t('open request')) : null,
-            bad ? h('small', { style: 'opacity:.75' }, ' ✗') : null);
+            past ? h('small', { style: 'opacity:.75' }, ' · ' + t('past')) : (bad ? h('small', { style: 'opacity:.75' }, ' ✗') : null));
         }),
         lvs.map((d) => h('span', { class: 'chip chip-dim chip-leave', dataset: { date: d.date } }, dayLbl(d.date), ' · ', t(LV_SHORT[d.leave.leave_type] || 'On leave'))),
         (!offs.length && !lvs.length) ? h('span', { class: 'chip' }, t('No days off this week')) : null);
@@ -219,7 +228,7 @@ export function openNewRequestModal(ctx, onDone) {
     function sanitizeSwap() {
       const check = (key, sch, other) => {
         const d = sw[key];
-        if (d && sch && other && (!offOf(sch, d) || !workOf(other, d) || lvOn(sch, d) || lvOn(other, d))) sw[key] = '';
+        if (d && (d < today0 || (sch && other && (!offOf(sch, d) || !workOf(other, d) || lvOn(sch, d) || lvOn(other, d))))) sw[key] = '';
       };
       if (sw.sa && sw.sb) { check('y1', sw.sa, sw.sb); check('y2', sw.sa, sw.sb); check('x1', sw.sb, sw.sa); check('x2', sw.sb, sw.sa); }
       if (sw.y2 && sw.y2 === sw.y1) sw.y2 = '';
@@ -238,6 +247,7 @@ export function openNewRequestModal(ctx, onDone) {
       if (!x || !y) return { ok: false, msg: t('Pick the two days of the pair.') };
       if (!sw.ea || !sw.eb) return { ok: false, msg: t('Pick the two captains first.') };
       if (x === y) return { ok: false, msg: t('A days-off swap needs two different dates.') };
+      if (x < today0 || y < today0) return { ok: false, msg: t('Past day - swaps are only for today or later') };
       if (sw.loadingA || sw.loadingB) return { ok: false, msg: t('Loading schedule...') };
       if (!sw.sa || !sw.sb) return { ok: false, msg: t('Could not load the schedule - fill the swap dates manually.') };
       if (lvOn(sw.sa, x) || lvOn(sw.sb, x) || lvOn(sw.sa, y) || lvOn(sw.sb, y)) return { ok: false, msg: t('Leave is already recorded on one of the pair days.') };
@@ -256,8 +266,8 @@ export function openNewRequestModal(ctx, onDone) {
       // الاقتراح التلقائي: أول يوم صالح (الأقرب) للطرف الفاضي في كل زوج
       if (sw.ea && sw.eb && sw.sa && sw.sb) {
         // d115: الاقتراح التلقائي من الفترة المعروضة بس — اختيار يدوي من فترة تانية لسه ممكن بالتنقل
-        const validX = (excl) => offsOf(sw.sb).find((d) => inPeriod(d) && workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
-        const validY = (excl) => offsOf(sw.sa).find((d) => inPeriod(d) && workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        const validX = (excl) => offsOf(sw.sb).find((d) => d >= today0 && inPeriod(d) && workOf(sw.sa, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
+        const validY = (excl) => offsOf(sw.sa).find((d) => d >= today0 && inPeriod(d) && workOf(sw.sb, d) && !lvOn(sw.sa, d) && !lvOn(sw.sb, d) && excl.indexOf(d) < 0);
         if (sw.y1 && !sw.x1 && !sw.hold.x1) { const c = validX([sw.y1, sw.y2, sw.x1, sw.x2]); if (c) sw.x1 = c; }
         if (sw.x1 && !sw.y1 && !sw.hold.y1) { const c = validY([sw.x1, sw.x2, sw.y1, sw.y2]); if (c) sw.y1 = c; }
         if (sw.y2 && !sw.x2 && !sw.hold.x2) { const c = validX([sw.y2, sw.y1, sw.x1, sw.x2]); if (c) sw.x2 = c; }
@@ -271,7 +281,7 @@ export function openNewRequestModal(ctx, onDone) {
          بيختفي لو فيه زوج مختار فعلًا (ممكن يكون من أسبوع تاني والاختيار محفوظ). */
       mount(swapAlertBox, []);
       if (sw.ea && sw.eb && sw.sa && sw.sb && !sw.loadingA && !sw.loadingB && !(sw.x1 && sw.y1)) {
-        const offsA = offsOf(sw.sa).filter(inPeriod), offsB = offsOf(sw.sb).filter(inPeriod);
+        const offsA = offsOf(sw.sa).filter((d) => d >= today0 && inPeriod(d)), offsB = offsOf(sw.sb).filter((d) => d >= today0 && inPeriod(d)); // الأيام اللي عدت مش محسوبة في سبب «مفيش تبديل»
         const okX = offsB.filter((d) => workOf(sw.sa, d));
         const okY = offsA.filter((d) => workOf(sw.sb, d));
         if (!okX.length || !okY.length) {
